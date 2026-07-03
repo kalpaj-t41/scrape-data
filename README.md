@@ -81,16 +81,6 @@ python batch_runner.py --from-store $POSTGRES_URL --week 2026-W24 --report
 python batch_runner.py --from-store $POSTGRES_URL --since 90d --all-weeks --report
 ```
 
-### Backfill prompts for historical turns
-
-If `push.py` was run before prompt collection was added:
-
-```bash
-python backfill_prompts.py $POSTGRES_URL
-```
-
----
-
 ## Options
 
 ### `push.py`
@@ -133,7 +123,7 @@ python backfill_prompts.py $POSTGRES_URL
 | Table | Rows | Key columns |
 |---|---|---|
 | `session_metas` | one per session | `start_time`, `duration_minutes`, `tool_counts`, `ai_title`, `agent_names`, `source` |
-| `turn_events` | one per turn | `user_ts`, `agent_ms`, `is_sidechain`, `permission_mode`, `prompt_text`, `tool_uses` |
+| `turn_events` | one per turn | `user_ts`, `agent_ms`, `is_sidechain`, `permission_mode`, `tool_uses` |
 | `facets` | one per session | `outcome`, `session_type`, `claude_helpfulness`, `goal_categories` |
 | `app_state` | one per developer | `total_startups`, `has_used_background_task` |
 | `plans` | one per developer | `total_plans`, `new_plans_since_last_run` |
@@ -188,7 +178,7 @@ scrape_data/
     sessions.py        parses JSONL → turn events + busy segments (agent hours)
     session_index.py   JSONL → session_meta-shaped records (SOURCE OF TRUTH)
     session_meta.py    usage-data/session-meta telemetry (enrichment / orphans)
-    agent_tasks.py     JSONL → agent tasks, background_tasks, ai-titles
+    agent_tasks.py     JSONL → agent tasks, background_tasks, protected ai-titles
     facets.py          reads usage-data/facets/*.json
     app_state.py       reads .claude.json
     plans.py           counts plans/*.md files
@@ -205,6 +195,11 @@ scrape_data/
   metrics_store.py     local output JSON + history tracking
   push.py              per-machine collector → central store
   validate.py          registry + output sanity checks
-  backfill_prompts.py  one-time backfill of prompt_text for historical turns
   docs/                metrics.md + 3 plan docs (see CLAUDE.md)
 ```
+
+## Privacy notes
+
+- `turn_events.prompt_text` is not stored.
+- `session_metas.first_prompt` is not stored.
+- `session_metas.ai_title` remains in the DB, but it is stored as a protected `enc:...` token instead of raw title text.

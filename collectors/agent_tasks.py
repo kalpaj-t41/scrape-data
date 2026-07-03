@@ -2,7 +2,7 @@
 Parse agent-name, queue-operation, and ai-title messages from session JSONL files.
 
 Provides per-session:
-  - ai_title       : AI-generated session title (last seen value)
+  - ai_title       : protected AI-generated session title token (last seen value)
   - agent_names    : unique agent names seen (from agent-name messages)
   - tasks          : list of agent task records (from queue-operation enqueue messages)
   - background_tasks : list of agent-less enqueues (background/web tasks with no agent_name)
@@ -18,6 +18,8 @@ import json
 import re
 from datetime import datetime, timezone
 from pathlib import Path
+
+from collectors.privacy import protect_ai_title
 
 
 _SUMMARY_RE     = re.compile(r'Agent "([^"]+)"')
@@ -120,7 +122,7 @@ def _process_jsonl(path: Path, developer_key: str) -> dict:
         if mtype == "ai-title":
             title = msg.get("aiTitle", "").strip()
             if title:
-                ai_title = title  # keep latest
+                ai_title = protect_ai_title(title)
 
         elif mtype == "agent-name":
             name = msg.get("agentName", "").strip()
