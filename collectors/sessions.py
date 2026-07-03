@@ -88,7 +88,6 @@ def _process_jsonl(path: Path, developer_key: str) -> list[dict]:
                 "ts": ts,
                 "permission_mode": permission_mode,
                 "is_sidechain": is_sidechain,
-                "prompt_text": _extract_user_text(msg),
             }
 
         elif mtype == "assistant" and pending_user is not None:
@@ -117,7 +116,6 @@ def _process_jsonl(path: Path, developer_key: str) -> list[dict]:
                 "is_sidechain":  pending_user["is_sidechain"] or is_sidechain,
                 "permission_mode": pending_user["permission_mode"] or permission_mode,
                 "tool_uses":     tool_uses,
-                "prompt_text":   pending_user["prompt_text"],
             })
             pending_user = None
 

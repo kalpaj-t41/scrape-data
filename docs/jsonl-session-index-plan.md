@@ -56,7 +56,6 @@ every session-meta field is reconstructable from JSONL:
 | **files_modified** | distinct `toolUseResult.filePath` |
 | git_commits / git_pushes | Bash `tool_use` inputs matching `git commit` / `git push` |
 | input_tokens / output_tokens | assistant `message.usage` |
-| first_prompt | first user text |
 | user_response_times | gaps between assistant-end and next user prompt |
 | tool_errors | `toolUseResult.status`/`is_error` |
 | languages | file extensions of `filePath`s touched |
@@ -108,7 +107,7 @@ Contract `collect(developer_map, since=None) -> list[dict]` — same return type
 - Emit identical keys to `session_meta._parse_one` (session_meta.py:45-75): `session_id,
   developer_key, claude_dir, account_type, project_path, start_time, week, date, duration_minutes,
   user_message_count, assistant_message_count, tool_counts, languages, lines_added, lines_removed,
-  files_modified, git_commits, git_pushes, first_prompt, user_interruptions, user_response_times,
+  files_modified, git_commits, git_pushes, user_interruptions, user_response_times,
   tool_errors, uses_task_agent, uses_mcp, uses_web_search, uses_web_fetch, input_tokens, output_tokens`.
 
 ### Enrichment overlay (optional, lossless)

@@ -62,7 +62,6 @@ def _parse_one(path: Path, developer_key: str, claude_dir: Path) -> dict | None:
         "files_modified": data.get("files_modified", 0),
         "git_commits": data.get("git_commits", 0),
         "git_pushes": data.get("git_pushes", 0),
-        "first_prompt": data.get("first_prompt", ""),
         "user_interruptions": data.get("user_interruptions", 0),
         "user_response_times": data.get("user_response_times", []),
         "tool_errors": data.get("tool_errors", 0),
