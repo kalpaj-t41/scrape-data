@@ -24,6 +24,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent))
 
 from collectors import discover, session_meta, session_index, sessions, facets, app_state, plans, plugins, settings, agent_tasks
+from collectors.codex import sessions as codex_sessions
 from central_store import CentralStore
 
 logger = logging.getLogger(__name__)
@@ -197,6 +198,7 @@ def push(central_db, since: datetime, dry_run: bool, force: bool) -> None:
             logger.info(f"         {k:<20} {v:>6} rows")
 
     developer_map = discover.build_developer_map()
+    codex_sessions.augment_developer_map(developer_map)
     dev_dirs = [d for dev in developer_map for d in dev["claude_dirs"]]
     logger.info(f"\n[push] Found {len(developer_map)} developer(s) across {len(dev_dirs)} account(s):")
     for dev in developer_map:
@@ -209,6 +211,16 @@ def push(central_db, since: datetime, dry_run: bool, force: bool) -> None:
 
     stored_prompt_cursors = {} if force else cursor_store.session_cursors()
     current_prompt_cursors = session_index.collect_latest_prompts(developer_map, since=since)
+    codex_raw = {"session_metas": [], "turn_events": [], "busy_segments": []}
+    if codex_sessions.find_codex_dirs():
+        codex_raw = codex_sessions.collect(developer_map, since=since)
+        current_prompt_cursors.update(
+            {
+                meta["session_id"]: meta.get("last_prompt_ts")
+                for meta in codex_raw["session_metas"]
+                if meta.get("session_id")
+            }
+        )
     selected_session_ids = _select_sessions_for_push(
         current_prompt_cursors,
         stored_prompt_cursors,
@@ -239,8 +251,16 @@ def push(central_db, since: datetime, dry_run: bool, force: bool) -> None:
         if m["session_id"] in selected_session_ids
     ]
     union_metas = session_index.merge_jsonl_primary(jsonl_sessions, raw_session_metas)
+    union_session_ids = {meta["session_id"] for meta in union_metas}
+    codex_metas = [
+        meta for meta in codex_raw["session_metas"]
+        if meta["session_id"] in selected_session_ids and meta["session_id"] not in union_session_ids
+    ]
     for meta in union_metas:
         meta["last_prompt_ts"] = current_prompt_cursors.get(meta["session_id"])
+    for meta in codex_metas:
+        meta["last_prompt_ts"] = current_prompt_cursors.get(meta["session_id"])
+    union_metas.extend(codex_metas)
     logger.info(
         f"         {len(jsonl_sessions)} JSONL (primary), {len(raw_session_metas)} telemetry, "
         f"{len(union_metas)} union to upsert"
@@ -253,6 +273,15 @@ def push(central_db, since: datetime, dry_run: bool, force: bool) -> None:
         stored_prompt_cursors,
         force=force,
     )
+    if codex_raw["turn_events"]:
+        raw_turn_events.extend(
+            _filter_turn_events(
+                codex_raw["turn_events"],
+                selected_session_ids,
+                stored_prompt_cursors,
+                force=force,
+            )
+        )
     new_te_sessions = len({e["session_id"] for e in raw_turn_events})
     logger.info(f"         {len(raw_turn_events)} turn events across {new_te_sessions} session(s)")
 
@@ -261,6 +290,12 @@ def push(central_db, since: datetime, dry_run: bool, force: bool) -> None:
         s for s in sessions.collect_segments(developer_map, since=since)
         if s["session_id"] in selected_session_ids
     ]
+    raw_busy_segments.extend(
+        [
+            s for s in codex_raw["busy_segments"]
+            if s["session_id"] in selected_session_ids
+        ]
+    )
     seg_sessions = len({s["session_id"] for s in raw_busy_segments})
     logger.info(f"         {len(raw_busy_segments)} segments across {seg_sessions} sessions")
 
