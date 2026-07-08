@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 _DEFAULT_CURSOR_STATE = Path.home() / ".claude-metrics" / "push_cursor.json"
 _CURSOR_STATE_ENV = "SCRAPE_DATA_CURSOR_STATE"
+_DEFAULT_CODEX_CURSOR_STATE = Path.home() / ".claude-metrics" / "codex_push_cursor.json"
+_CODEX_CURSOR_STATE_ENV = "SCRAPE_DATA_CODEX_CURSOR_STATE"
 _MIN_GAP_ENV = "SCRAPE_DATA_MIN_PROMPT_GAP"
 
 
@@ -70,16 +72,16 @@ def _parse_gap(spec: str | None) -> timedelta:
     return timedelta(days=value)
 
 
-def _cursor_state_path() -> Path:
-    raw = os.environ.get(_CURSOR_STATE_ENV)
+def _cursor_state_path(source: str = "claude") -> Path:
+    raw = os.environ.get(_CURSOR_STATE_ENV if source == "claude" else _CODEX_CURSOR_STATE_ENV)
     if raw:
         return Path(raw).expanduser()
-    return _DEFAULT_CURSOR_STATE
+    return _DEFAULT_CURSOR_STATE if source == "claude" else _DEFAULT_CODEX_CURSOR_STATE
 
 
 class LocalCursorStore:
-    def __init__(self, path: Path | None = None):
-        self.path = path or _cursor_state_path()
+    def __init__(self, path: Path | None = None, source: str = "claude"):
+        self.path = path or _cursor_state_path(source)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._state = self._load()
 
@@ -183,14 +185,16 @@ def _filter_turn_events(
 
 def push(central_db, since: datetime, dry_run: bool, force: bool) -> None:
     store = CentralStore(central_db)
-    cursor_store = LocalCursorStore()
+    claude_cursor_store = LocalCursorStore(source="claude")
+    codex_cursor_store = LocalCursorStore(source="codex")
     min_gap = _parse_gap(os.environ.get(_MIN_GAP_ENV, "1h"))
 
     stats_before = store.stats()
     logger.info(f"[push] Connecting to central store")
     logger.info(f"[push] Period  : since {since.date().isoformat()}")
     logger.info(f"[push] Mode    : {'FORCE (ignoring existing)' if force else 'incremental'}")
-    logger.info(f"[push] Cursor  : {cursor_store.path}")
+    logger.info(f"[push] Cursor  : {claude_cursor_store.path}")
+    logger.info(f"[push] CodexCursor: {codex_cursor_store.path}")
     logger.info(f"[push] Gap     : {min_gap}")
     logger.info(f"[push] DB state before push:")
     for k, v in stats_before.items():
@@ -209,28 +213,36 @@ def push(central_db, since: datetime, dry_run: bool, force: bool) -> None:
     if not dry_run:
         store.upsert_developers(developer_map)
 
-    stored_prompt_cursors = {} if force else cursor_store.session_cursors()
-    current_prompt_cursors = session_index.collect_latest_prompts(developer_map, since=since)
-    codex_raw = {"session_metas": [], "turn_events": [], "busy_segments": []}
-    if codex_sessions.find_codex_dirs():
-        codex_raw = codex_sessions.collect(developer_map, since=since)
-        current_prompt_cursors.update(
-            {
-                meta["session_id"]: meta.get("last_prompt_ts")
-                for meta in codex_raw["session_metas"]
-                if meta.get("session_id")
-            }
-        )
-    selected_session_ids = _select_sessions_for_push(
-        current_prompt_cursors,
-        stored_prompt_cursors,
+    stored_claude_cursors = {} if force else claude_cursor_store.session_cursors()
+    current_claude_cursors = session_index.collect_latest_prompts(developer_map, since=since)
+    selected_claude_session_ids = _select_sessions_for_push(
+        current_claude_cursors,
+        stored_claude_cursors,
         force=force,
         min_gap=min_gap,
     )
-    skipped_sessions = max(len(current_prompt_cursors) - len(selected_session_ids), 0)
+    codex_raw = {"session_metas": [], "turn_events": [], "busy_segments": []}
+    current_codex_cursors: dict[str, str | None] = {}
+    if codex_sessions.find_codex_dirs():
+        codex_raw = codex_sessions.collect(developer_map, since=since)
+        current_codex_cursors = {
+            meta["session_id"]: meta.get("last_prompt_ts")
+            for meta in codex_raw["session_metas"]
+            if meta.get("session_id")
+        }
+    stored_codex_cursors = {} if force else codex_cursor_store.session_cursors()
+    selected_codex_session_ids = _select_sessions_for_push(
+        current_codex_cursors,
+        stored_codex_cursors,
+        force=force,
+        min_gap=min_gap,
+    )
+    selected_session_ids = selected_claude_session_ids | selected_codex_session_ids
+    scanned_sessions = len(current_claude_cursors) + len(current_codex_cursors)
+    skipped_sessions = max(scanned_sessions - len(selected_session_ids), 0)
 
     logger.info(
-        f"\n[push] Session freshness: {len(current_prompt_cursors)} scanned, "
+        f"\n[push] Session freshness: {scanned_sessions} scanned, "
         f"{len(selected_session_ids)} advanced/new, {skipped_sessions} unchanged"
     )
 
@@ -244,22 +256,22 @@ def push(central_db, since: datetime, dry_run: bool, force: bool) -> None:
     logger.info("\n[push] Collecting session metadata...")
     raw_session_metas = [
         m for m in session_meta.collect(developer_map, since=since)
-        if m["session_id"] in selected_session_ids
+        if m["session_id"] in selected_claude_session_ids
     ]
     jsonl_sessions = [
         m for m in session_index.collect(developer_map, since=since)
-        if m["session_id"] in selected_session_ids
+        if m["session_id"] in selected_claude_session_ids
     ]
     union_metas = session_index.merge_jsonl_primary(jsonl_sessions, raw_session_metas)
     union_session_ids = {meta["session_id"] for meta in union_metas}
     codex_metas = [
         meta for meta in codex_raw["session_metas"]
-        if meta["session_id"] in selected_session_ids and meta["session_id"] not in union_session_ids
+        if meta["session_id"] in selected_codex_session_ids and meta["session_id"] not in union_session_ids
     ]
     for meta in union_metas:
-        meta["last_prompt_ts"] = current_prompt_cursors.get(meta["session_id"])
+        meta["last_prompt_ts"] = current_claude_cursors.get(meta["session_id"])
     for meta in codex_metas:
-        meta["last_prompt_ts"] = current_prompt_cursors.get(meta["session_id"])
+        meta["last_prompt_ts"] = current_codex_cursors.get(meta["session_id"])
     union_metas.extend(codex_metas)
     logger.info(
         f"         {len(jsonl_sessions)} JSONL (primary), {len(raw_session_metas)} telemetry, "
@@ -269,16 +281,16 @@ def push(central_db, since: datetime, dry_run: bool, force: bool) -> None:
     logger.info("[push] Parsing JSONL transcripts...")
     raw_turn_events = _filter_turn_events(
         sessions.collect(developer_map, since=since),
-        selected_session_ids,
-        stored_prompt_cursors,
+        selected_claude_session_ids,
+        stored_claude_cursors,
         force=force,
     )
     if codex_raw["turn_events"]:
         raw_turn_events.extend(
             _filter_turn_events(
                 codex_raw["turn_events"],
-                selected_session_ids,
-                stored_prompt_cursors,
+                selected_codex_session_ids,
+                stored_codex_cursors,
                 force=force,
             )
         )
@@ -288,12 +300,12 @@ def push(central_db, since: datetime, dry_run: bool, force: bool) -> None:
     logger.info("[push] Building busy segments (accurate agent hours)...")
     raw_busy_segments = [
         s for s in sessions.collect_segments(developer_map, since=since)
-        if s["session_id"] in selected_session_ids
+        if s["session_id"] in selected_claude_session_ids
     ]
     raw_busy_segments.extend(
         [
             s for s in codex_raw["busy_segments"]
-            if s["session_id"] in selected_session_ids
+            if s["session_id"] in selected_codex_session_ids
         ]
     )
     seg_sessions = len({s["session_id"] for s in raw_busy_segments})
@@ -344,8 +356,10 @@ def push(central_db, since: datetime, dry_run: bool, force: bool) -> None:
         return
 
     inserted = store.push(raw, force=force)
-    cursor_store.update_many(selected_session_ids, current_prompt_cursors)
-    cursor_store.save()
+    claude_cursor_store.update_many(selected_claude_session_ids, current_claude_cursors)
+    codex_cursor_store.update_many(selected_codex_session_ids, current_codex_cursors)
+    claude_cursor_store.save()
+    codex_cursor_store.save()
     store.close()
 
     stats_delta = {

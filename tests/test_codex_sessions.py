@@ -135,6 +135,7 @@ def test_codex_collect_uses_task_lifecycle_custom_tools_and_patch_signals(tmp_pa
     assert meta["languages"] == {"py": 1, "ts": 1}
 
     assert turn["tool_uses"] == ["exec_command", "apply_patch"]
+    assert turn["prompt_text"] == "hello"
     assert turn["assistant_ts"] == "2026-07-03T06:00:09+00:00"
     assert turn["agent_ms"] == 6000.0
     assert turn["permission_mode"] == "default"
@@ -182,6 +183,7 @@ def test_codex_collect_falls_back_without_task_lifecycle(tmp_path: Path):
 
     assert turn["agent_ms"] == 3000.0
     assert turn["permission_mode"] == "bypassPermissions"
+    assert turn["prompt_text"] == "fallback"
     assert segment["start_ts"] == "2026-07-03T07:00:02+00:00"
     assert segment["end_ts"] == "2026-07-03T07:00:05+00:00"
 
@@ -223,6 +225,7 @@ def test_codex_turn_metrics_ignore_response_item_assistant_and_task_complete(tmp
     turn = raw["turn_events"][0]
 
     assert turn["user_ts"] == "2026-07-03T08:00:01+00:00"
+    assert turn["prompt_text"] == "question"
     assert turn["assistant_ts"] is None
     assert turn["agent_ms"] is None
 
@@ -274,5 +277,6 @@ def test_codex_collect_builds_single_turn_from_event_msg_when_response_items_mir
     assert len(raw["turn_events"]) == 1
     turn = raw["turn_events"][0]
     assert turn["user_ts"] == "2026-07-03T09:00:01+00:00"
+    assert turn["prompt_text"] == "hello"
     assert turn["assistant_ts"] == "2026-07-03T09:00:03+00:00"
     assert turn["agent_ms"] == 2000.0

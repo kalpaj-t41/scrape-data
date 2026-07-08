@@ -48,8 +48,8 @@ class _FakeStore:
 
 def test_push_includes_codex_sessions_in_cursor_selection(monkeypatch):
     with tempfile.TemporaryDirectory() as tmpdir:
-        cursor_path = Path(tmpdir) / "cursor.json"
-        cursor_store = push.LocalCursorStore(cursor_path)
+        claude_cursor_path = Path(tmpdir) / "push_cursor.json"
+        codex_cursor_path = Path(tmpdir) / "codex_push_cursor.json"
 
         monkeypatch.setattr(push, "CentralStore", _FakeStore)
         monkeypatch.setattr(push.discover, "build_developer_map", lambda: [
@@ -111,16 +111,20 @@ def test_push_includes_codex_sessions_in_cursor_selection(monkeypatch):
         )
 
         original_cursor_path = push._DEFAULT_CURSOR_STATE
+        original_codex_cursor_path = push._DEFAULT_CODEX_CURSOR_STATE
         try:
-            push._DEFAULT_CURSOR_STATE = cursor_path
+            push._DEFAULT_CURSOR_STATE = claude_cursor_path
+            push._DEFAULT_CODEX_CURSOR_STATE = codex_cursor_path
             push.push("central.db", push._parse_since("90d"), dry_run=False, force=False)
         finally:
             push._DEFAULT_CURSOR_STATE = original_cursor_path
+            push._DEFAULT_CODEX_CURSOR_STATE = original_codex_cursor_path
 
         assert _FakeStore.last_raw is not None
         assert [meta["session_id"] for meta in _FakeStore.last_raw["session_metas"]] == ["C1"]
         assert [event["session_id"] for event in _FakeStore.last_raw["turn_events"]] == ["C1"]
         assert [seg["session_id"] for seg in _FakeStore.last_raw["busy_segments"]] == ["C1"]
 
-        reloaded = push.LocalCursorStore(cursor_path)
+        assert push.LocalCursorStore(claude_cursor_path).session_cursors() == {}
+        reloaded = push.LocalCursorStore(codex_cursor_path)
         assert reloaded.session_cursors()["C1"] == "2026-07-07T10:00:00+00:00"

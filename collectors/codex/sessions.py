@@ -231,6 +231,7 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                 "is_sidechain": False,
                 "permission_mode": pending_user["permission_mode"],
                 "tool_uses": pending_user["tool_uses"],
+                "prompt_text": pending_user["prompt_text"],
                 "agent_colors_in_session": 0,
             }
         )
@@ -327,6 +328,7 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
 
             if etype == "user_message":
                 user_msgs += 1
+                text = (payload.get("message") or "").strip()
                 if ts and (last_prompt_dt is None or ts > last_prompt_dt):
                     last_prompt_dt = ts
                 if pending_user is not None:
@@ -341,6 +343,7 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                     "turn_id": cur_turn_id,
                     "permission_mode": _permission_mode(cur_collab, cur_approval),
                     "tool_uses": [],
+                    "prompt_text": text,
                     "answered": False,
                     "seg_start": task_started_at.get(cur_turn_id) or ts,
                     "seg_last": ts,
