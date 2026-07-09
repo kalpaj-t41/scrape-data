@@ -41,9 +41,9 @@ $VenvPython = ".venv\Scripts\python.exe"
 $VenvPip    = ".venv\Scripts\pip.exe"
 
 Write-Host "[push] Installing dependencies..."
-& $VenvPip install -q -r requirements.txt
+& $VenvPip install -q -e .
 
 # ── Run push ──────────────────────────────────────────────────────────────────
 Write-Host "[push] Starting push..."
 Write-Host ""
-& $VenvPython push.py @args
+& $VenvPython -m scrape_data.cli push @args

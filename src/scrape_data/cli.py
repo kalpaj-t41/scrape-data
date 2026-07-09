@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 
 from scrape_data.migrate import upgrade_database
 
 
 def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+
     parser = argparse.ArgumentParser(prog="scrape-data")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
@@ -32,6 +35,23 @@ def main() -> None:
             raise SystemExit("provide --database-url or set POSTGRES_URL")
         upgrade_database(database_url=database_url, revision=args.revision)
         return
+    if args.command == "push":
+        from scrape_data.push import parse_since, push as run_push
+
+        target = args.central or os.environ.get("POSTGRES_URL")
+        if not target:
+            raise SystemExit("provide --central <path/url> or set POSTGRES_URL env var")
+        run_push(
+            central_db=target,
+            since=parse_since(args.since),
+            dry_run=args.dry_run,
+            force=args.force,
+        )
+        return
     if args.command == "validate":
         raise SystemExit("validate is not wired yet")
     raise SystemExit(f"{args.command} is not wired to the legacy entrypoints yet")
+
+
+if __name__ == "__main__":
+    main()

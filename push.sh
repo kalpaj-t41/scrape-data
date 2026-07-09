@@ -41,9 +41,9 @@ VENV_PYTHON=".venv/bin/python"
 VENV_PIP=".venv/bin/pip"
 
 echo "[push] Installing dependencies..."
-"$VENV_PIP" install -q -r requirements.txt
+"$VENV_PIP" install -q -e .
 
 # ── Run push ──────────────────────────────────────────────────────────────────
 echo "[push] Starting push..."
 echo ""
-"$VENV_PYTHON" push.py "$@"
+"$VENV_PYTHON" -m scrape_data.cli push "$@"

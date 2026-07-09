@@ -81,14 +81,6 @@ python batch_runner.py --from-store $POSTGRES_URL --week 2026-W24 --report
 python batch_runner.py --from-store $POSTGRES_URL --since 90d --all-weeks --report
 ```
 
-### Backfill prompts for historical turns
-
-If `push.py` was run before prompt collection was added:
-
-```bash
-python backfill_prompts.py $POSTGRES_URL
-```
-
 ---
 
 ## Options
@@ -205,6 +197,5 @@ scrape_data/
   metrics_store.py     local output JSON + history tracking
   push.py              per-machine collector → central store
   validate.py          registry + output sanity checks
-  backfill_prompts.py  one-time backfill of prompt_text for historical turns
   docs/                metrics.md + 3 plan docs (see CLAUDE.md)
 ```
