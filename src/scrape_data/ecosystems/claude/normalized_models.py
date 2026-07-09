@@ -1,2 +1,0 @@
-"""Claude normalized models placeholder."""
-

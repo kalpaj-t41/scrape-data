@@ -19,10 +19,6 @@ def main() -> None:
     push_parser.add_argument("--force", action="store_true")
     push_parser.add_argument("--dry-run", action="store_true")
 
-    compute_parser = subparsers.add_parser("compute")
-    compute_parser.add_argument("--from-store", default=None)
-    compute_parser.add_argument("--since", default="7d")
-
     subparsers.add_parser("validate")
     migrate_parser = subparsers.add_parser("migrate")
     migrate_parser.add_argument("--database-url", default=None)

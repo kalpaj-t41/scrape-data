@@ -1,2 +1,0 @@
-"""Codex raw models placeholder."""
-

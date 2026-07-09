@@ -1,2 +1,0 @@
-"""Claude raw models placeholder."""
-

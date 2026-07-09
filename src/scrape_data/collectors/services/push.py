@@ -6,7 +6,6 @@ from datetime import datetime
 from scrape_data.collectors import CollectorAdapter, CollectorRegistry, CursorStateStore
 from scrape_data.collectors.models import CollectedPayload, DeveloperIdentity
 from scrape_data.collectors.repos import CentralStoreRepository
-from scrape_data.collectors.services.privacy import PrivacyService
 from scrape_data.collectors.services.validation import ValidationService
 
 logger = logging.getLogger(__name__)
@@ -19,14 +18,12 @@ class PushService:
         discover_module,
         store_factory,
         registry: CollectorRegistry,
-        privacy_service: PrivacyService | None = None,
         validation_service: ValidationService | None = None,
     ) -> None:
         self.discover = discover_module
         self.store_factory = store_factory
         self.registry = registry
         self.adapter = CollectorAdapter(registry)
-        self.privacy = privacy_service or PrivacyService()
         self.validation = validation_service or ValidationService()
 
     def run(
@@ -73,7 +70,6 @@ class PushService:
             payload.extend(selection.payload)
 
         self.validation.validate(payload)
-        payload = self.privacy.scrub(payload)
         raw = payload.to_raw()
 
         logger.info("[push] DB state before push:")

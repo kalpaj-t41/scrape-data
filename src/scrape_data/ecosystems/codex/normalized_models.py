@@ -1,2 +1,0 @@
-"""Codex normalized models placeholder."""
-

@@ -2,72 +2,66 @@
 
 ## What this project is
 
-A data collection and metrics computation layer that reads raw `.claude*` directory files
-produced by Claude Code across a developer's machine, computes AI-nativeness metrics,
-and outputs structured data for dashboarding.
+A data collection layer that reads raw `.claude*` (Claude Code) and `.codex*` (Codex CLI)
+directory files produced across a developer's machine, normalizes them, and pushes structured
+session data to a central store (SQLite or PostgreSQL).
 
-No Claude hooks. No plugin. Pure offline batch processing of files Claude Code already writes.
+No Claude hooks. No plugin. Pure offline batch collection of files these tools already write.
+**No metric computation** — this repo is collectors + central store only. Computing AI-nativeness
+metrics from the collected data is explicitly out of scope; it lived in a `computers/` registry
+that has been removed.
 
-**Status: built and running.** Collectors, the class-based computer registry, both store
-backends (SQLite + PostgreSQL), push, and batch runner are implemented.
-
-## Goal
-
-Answer the question: **How AI native is this team?**
-Metrics are designed for three audiences: CXO, CTO, Team Lead.
+**Status: built and running.** Collectors (Claude + Codex ecosystems), the collector registry,
+both store backends (SQLite + PostgreSQL), push, and alembic-managed schema are implemented.
 
 ## Key design decisions
 
 - **JSONL is the source of truth**: `projects/**/*.jsonl` transcripts are always written by
-  Claude Code, so per-session metrics are reconstructed from them (`collectors/session_index.py`).
-  `usage-data/session-meta/*.json` is optional telemetry (often absent — one account here has none)
-  and is used only as enrichment / for orphan sessions. See `docs/jsonl-session-index-plan.md`.
-- **Multi-account aware**: scans all `~/.claude*` directories, not just `~/.claude/`.
-- **No instrumentation required**: reads files Claude Code writes natively.
-- **Incremental**: tracks last-processed timestamp / pushed session-ids to avoid re-parsing.
+  Claude Code, so per-session data is reconstructed from them
+  (`src/scrape_data/ecosystems/claude/sources/session_index.py`). `usage-data/session-meta/*.json`
+  is optional telemetry (often absent — one account here has none) and is used only as enrichment
+  / for orphan sessions. See `docs/jsonl-session-index-plan.md`.
+- **Multi-ecosystem, multi-account aware**: scans all `~/.claude*` and `~/.codex*` directories, not
+  just the default one.
+- **No instrumentation required**: reads files these tools write natively.
+- **Incremental**: tracks last-processed timestamp / pushed session-ids per session
+  (`~/.claude-metrics/push_cursor.json`, `codex_push_cursor.json`) to avoid re-parsing/re-pushing
+  unchanged sessions.
 - **Identity merging**: same developer may have work + personal accounts — merged by git email hash.
-- **Agent hours is the north star metric**: target 80 hrs/week per developer; <20 is the stuck
-  threshold. Computed from JSONL busy-segments (wall-clock vs labor vs parallelism), not telemetry.
-- **Two run modes**: single-machine (read local files) and distributed (push to a central store,
-  compute with `--from-store`).
+- **Schema owned by alembic**: `alembic/versions/` is the only place schema is created or evolved;
+  `central_store.py` assumes the schema already exists and raises a clear error if it doesn't.
+- **One run mode**: per-machine collect → push to a central store. There is no compute/report mode.
 
 ## Directory layout
 
 ```
 scrape_data/
   docs/
-    metrics.md                          ← metric definitions, formulas, dashboards
-    metrics-redesign-plan.md            ← PARENT plan (two-layer harness + config + registry)
-    orchestration-usage-accuracy-plan.md← child plan (M7 accuracy) — IMPLEMENTED
     jsonl-session-index-plan.md         ← plan (JSONL-primary sessions) — IMPLEMENTED
-  collectors/         ← one file per data source
-    discover.py         build developer_map (identity merge)
-    sessions.py         JSONL parse: turn events + busy segments (agent hours)
-    session_index.py    JSONL → session_meta-shaped records (source of truth)
-    session_meta.py     usage-data/session-meta telemetry (enrichment / fallback)
-    agent_tasks.py      queue-operation tasks + background_tasks (harness M7)
-    facets.py app_state.py plans.py plugins.py settings.py
-  computers/          ← one MetricComputer subclass per metric, on a singleton registry
-    base.py             ComputeContext + MetricComputer ABC
-    registry.py         MetricRegistry: topo-orders deps, runs metric/score phases
-    agent_hours.py adoption.py parallel_agents.py depth.py harness.py skills.py
-    trust.py outcomes.py velocity.py consistency.py composite.py equity.py
-  batch_runner.py     ← orchestrates collect → compute → score; local or --from-store
-  push.py             ← per-machine: collect local data → central store (no compute)
-  central_store.py    ← SQLite + PostgreSQL backends (push / pull_raw / stats)
-  metrics_store.py    ← writes output JSON + weekly history/state
-  validate.py         ← sanity checks
+  src/scrape_data/
+    collectors/           core, ecosystem-agnostic library code
+      registry.py            CollectorRegistry — pipelines register by ecosystem
+      adapter.py              CollectorAdapter — fans out collect/augment across pipelines
+      discover.py              build developer_map (identity merge)
+      state.py                 CursorStateStore — persisted per-session prompt cursors
+      utils.py                 parse_iso, select_sessions_for_push, filter_turn_events
+      models/                  DeveloperIdentity, CollectedPayload, CursorState
+      repos/                   CentralStoreRepository (thin wrapper over central_store)
+      services/                PushService, ValidationService, PrivacyService
+    ecosystems/
+      claude/                  pipeline + sources: sessions, session_index, session_meta,
+                                agent_tasks, facets, app_state, plans, plugins, settings
+      codex/                   pipeline + sources: sessions
+    central_store.py        SQLite + PostgreSQL backends (push / pull_raw / stats)
+    push.py                 composition root — build_registry(), push() (PushService wiring)
+    migrate.py               alembic upgrade_database() wrapper
+    cli.py                   `scrape-data push|migrate|validate` console entrypoint
+  alembic/                 versioned schema migrations (source of truth for DDL)
+  central_store.py          root shim → scrape_data.central_store (back-compat)
+  push.py                   root shim → scrape_data.push / scrape_data.cli (deprecated, back-compat)
+  push.sh / push.ps1        onboarding scripts: bootstrap venv, pip install -e ., run scrape-data push
+  validate.py               collector accuracy + store completeness checks
 ```
-
-## Compute layer (registry)
-
-Every metric is a `MetricComputer` subclass registered with the singleton `registry`
-(`@registry.register`). It declares `name`, `deps`, and `phase`:
-- `phase="metric"` — runs once per batch, produces a dev-keyed `{by_week: …}` dict.
-- `phase="score"` — runs once per ISO week (`composite`, `equity`).
-The registry topologically sorts by `deps` (e.g. `velocity` after `agent_hours`,
-`equity` after `composite`). Adding a metric = a new registered class + one import line in
-`computers/__init__.py`; no `batch_runner` changes.
 
 ## Data sources (read-only)
 
@@ -75,21 +69,25 @@ The registry topologically sorts by `deps` (e.g. `velocity` after `agent_hours`,
 |---|---|
 | `~/.claude*/projects/**/*.jsonl` | **Source of truth** — transcripts; timestamps, tool_use, structuredPatch (lines), usage (tokens), permissionMode, sidechain, queue-operation. Sub-agent transcripts live under `subagents/` and are NOT sessions. |
 | `~/.claude*/usage-data/session-meta/*.json` | Optional telemetry — enrichment / orphan fallback only |
-| `~/.claude*/usage-data/facets/*.json` | AI-analyzed outcomes — goal, achievement, friction (M9) |
+| `~/.claude*/usage-data/facets/*.json` | AI-analyzed outcomes — goal, achievement, friction |
 | `~/.claude*/.claude.json` | App state — numStartups, hasUsedBackgroundTask, flags |
-| `~/.claude*/plans/*.md` | Saved plan files — plan-mode fallback signal |
+| `~/.claude*/plans/*.md` | Saved plan files |
 | `~/.claude*/plugins/installed_plugins.json` | Installed plugins per account |
 | `~/.claude*/settings.json` | Hooks and permission configuration |
+| `~/.codex*/sessions/**/*.jsonl` | Codex CLI transcripts |
 
 ## Running
 
 ```bash
-# Single machine: read local ~/.claude* files, score the most recent week
-python batch_runner.py --since 7d --report
+# One-time, per database:
+scrape-data migrate --database-url sqlite:///central.db
 
-# Distributed: each machine pushes to a shared store, then compute from it
-python push.py --central <sqlite-path|postgres-url> --since 90d        # add --force to refresh
-python batch_runner.py --from-store <sqlite-path|postgres-url> --all-weeks --since 90d --report
+# Per machine: collect local ~/.claude*/~/.codex* files, push to the central store
+scrape-data push --central <sqlite-path|postgres-url> --since 7d     # add --force to refresh
+
+# Or via the onboarding scripts (bootstrap venv + install + run):
+./push.sh --since 7d          # Linux/macOS
+.\push.ps1 --since 7d         # Windows
 ```
 
 `--force` on push is a **scoped** refresh: it deletes + reinserts only the session_ids in the
@@ -97,12 +95,14 @@ current payload (this machine's sessions within `--since`); other developers' se
 
 ## Key terms
 
-- **Agent hours**: time Claude was actively processing (not waiting for user). Wall-clock (union of
-  overlapping busy segments) vs labor (sum across parallel sub-agents); parallelism = labor/wall.
-- **Parallel agents**: concurrent sidechain sessions (agent-color / isSidechain / overlapping windows).
-- **Harness → Orchestration Usage (M7)**: real use of Plan mode (`permissionMode='plan'`), sub-agent
-  delegation, and background tasks (`queue-operation` enqueues). Scored from raw JSONL signals, not
-  proxies. The old plan-file-count / Workflow / lifetime-flag proxies were dropped.
-- **Skill**: slash commands invoked during sessions (`/deep-research`, `/code-review`, `/run`, etc.).
-- **Session depth**: composite of tool calls, code volume, and duration.
-- **Source of truth**: JSONL-derived `session_index` records; `source` field = `jsonl` | `telemetry`.
+- **Busy segments**: raw start/end timestamp spans per session/sub-agent, collected from JSONL into
+  the `busy_segments` table — the raw data any downstream agent-hours computation would use. This
+  repo collects the segments; it does not compute agent-hours metrics from them.
+- **Parallel agents / sidechains**: concurrent sub-agent sessions (`agent_colors_in_session`,
+  `is_sidechain`, overlapping windows) — collected, not scored.
+- **Skill**: slash commands invoked during sessions (`/deep-research`, `/code-review`, etc.) —
+  collected as `turn_events` rows with `event_type='skill'`.
+- **Agent tasks / background tasks**: sub-agent delegation and `queue-operation` enqueues, captured
+  by `agent_tasks.py` into the `agent_tasks`/`background_tasks` tables.
+- **Source of truth**: JSONL-derived `session_index` records; `source` field on `session_metas` =
+  `jsonl` | `telemetry` | `codex`.

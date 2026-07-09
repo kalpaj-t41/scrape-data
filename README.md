@@ -1,27 +1,28 @@
 # scrape_data
 
-Offline batch pipeline that reads raw `.claude*` directory files produced by Claude Code, computes AI-nativeness metrics, and writes structured output for dashboarding.
+Offline collector pipeline that reads raw `.claude*` / `.codex*` directory files produced by
+Claude Code and Codex CLI, and pushes structured session data to a central store (SQLite or
+PostgreSQL).
 
-**Core question answered:** *How AI native is this team?*
+Collection only — no metric computation. No Claude hooks or plugins required; reads files these
+tools already write.
 
 ---
 
 ## Architecture
 
 ```
-Per-machine (push.py)               Central server (batch_runner.py)
-──────────────────────              ────────────────────────────────
-collectors/                         central_store.pull_raw()
-  sessions.py       ─┐                       │
-  session_index.py   │ (JSONL = truth)       ▼
-  session_meta.py    ├─▶ push.py ──▶  scrape_data.*  ──▶  computers/ (registry)
-  agent_tasks.py     │   (PostgreSQL            │            │
-  facets.py          │    or SQLite)            │            ▼
-  app_state.py       │                          └──▶  metrics.json
-  plans.py          ─┘
+Per-machine                                  Central store
+────────────                                 ─────────────
+src/scrape_data/
+  collectors/          core registry, discover, state, services
+  ecosystems/
+    claude/sources/     sessions, session_index, session_meta,
+                         agent_tasks, facets, app_state, plans, ...
+    codex/sources/       sessions
+  push.py               composition root (PushService)      ──▶  central_store.py
+  cli.py                `scrape-data push|migrate|validate`       (SQLite or PostgreSQL)
 ```
-
-No Claude hooks or plugins required — reads files Claude Code already writes.
 
 **Session source of truth = JSONL.** `session_index.py` reconstructs session records from
 `projects/**/*.jsonl` (always present); `session_meta.py` telemetry only fills gaps. See
@@ -34,77 +35,79 @@ No Claude hooks or plugins required — reads files Claude Code already writes.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
-pip install -r requirements.txt
+pip install -e .
 ```
 
-Python 3.11+ required. `psycopg2-binary` is only needed for PostgreSQL; SQLite works with no extra packages.
+Python 3.11+ required. `psycopg2-binary` is only needed for PostgreSQL; SQLite works with no extra
+packages.
+
+Schema is managed by alembic, not by the app at runtime — run this once against a fresh database
+before pushing to it:
+
+```bash
+scrape-data migrate --database-url sqlite:///central.db
+# or
+scrape-data migrate --database-url postgresql://user:pass@host:5432/db
+```
 
 ---
 
 ## Usage
 
-### Single-machine mode
-
-Collect and compute locally in one step:
+**Push local data to the central store:**
 
 ```bash
-python batch_runner.py --since 7d --report
+scrape-data push --central postgresql://user:pass@host:5432/db --since 7d
 ```
 
-### Distributed mode (multi-machine team)
-
-**Step 1 — run on each developer's machine:**
+Or via the onboarding scripts (bootstrap a venv, install, and run in one step):
 
 ```bash
-python push.py --central postgresql://user:pass@host:5432/db --since 7d
+./push.sh --since 7d          # Linux/macOS
+.\push.ps1 --since 7d         # Windows
 ```
 
-**Step 2 — run centrally to compute metrics:**
-
-```bash
-python batch_runner.py --from-store postgresql://user:pass@host:5432/db --since 7d --report
-```
-
-Both scripts also read `POSTGRES_URL` from the environment:
+Both also read `POSTGRES_URL` from the environment:
 
 ```bash
 export POSTGRES_URL=postgresql://user:pass@host:5432/db
-python push.py --since 7d
-
-# Single week (most recent with data, auto-detected):
-python batch_runner.py --from-store $POSTGRES_URL --report
-
-# Specific week:
-python batch_runner.py --from-store $POSTGRES_URL --week 2026-W24 --report
-
-# All weeks in the last 90 days:
-python batch_runner.py --from-store $POSTGRES_URL --since 90d --all-weeks --report
+scrape-data push --since 7d
 ```
+
+`--force` is a **scoped** refresh — deletes + reinserts only the session_ids in the current
+payload; other developers' rows are untouched.
 
 ---
 
 ## Options
 
-### `push.py`
+### `scrape-data push`
 
 | Flag | Default | Description |
 |---|---|---|
 | `--central` | `POSTGRES_URL` env | SQLite path or PostgreSQL URL |
 | `--since` | `7d` | Collect sessions modified within this window |
+| `--force` | off | Re-push all data in scope (scoped delete + reinsert) |
 | `--dry-run` | off | Show what would be pushed without writing |
 
-### `batch_runner.py`
+### `scrape-data migrate`
 
 | Flag | Default | Description |
 |---|---|---|
-| `--since` | `7d` (or `365d` with `--all-weeks`) | Period to analyse |
-| `--week` | most recent week with data | Score a specific week (e.g. `2026-W24`) |
-| `--all-weeks` | off | Score every distinct week found in the data |
-| `--team-size` | auto | Total developer count for adoption % |
-| `--from-store` | — | Read from central store instead of local files |
-| `--report` | off | Print human-readable report to stdout |
-| `--output` | auto | Custom path for output JSON |
-| `--daily` | off | Fast daily update (skips JSONL parsing) |
+| `--database-url` | `POSTGRES_URL` env | SQLite or PostgreSQL URL to run alembic migrations against |
+| `--revision` | `head` | Target alembic revision |
+
+### `validate.py`
+
+```bash
+python3 validate.py                  # local data only
+python3 validate.py --since 30d      # restrict window
+python3 validate.py --from-store <db-url-or-path>  # also check store completeness
+```
+
+Independently recomputes ground truth from raw JSONL / session-meta files and compares it against
+what the collector layer produces — catches silent drift/bugs in collection, not a business
+feature.
 
 ---
 
@@ -116,7 +119,8 @@ python batch_runner.py --from-store $POSTGRES_URL --since 90d --all-weeks --repo
 | `~/.claude*/usage-data/session-meta/*.json` | Optional telemetry — enrichment / orphan fallback only (large coverage gaps) |
 | `~/.claude*/usage-data/facets/*.json` | AI-analysed outcomes — goal, achievement, friction |
 | `~/.claude*/.claude.json` | App state — startup count, background task flag |
-| `~/.claude*/plans/*.md` | Plan files — plan-mode fallback signal (`--daily` mode) |
+| `~/.claude*/plans/*.md` | Plan files — plan-mode fallback signal |
+| `~/.codex*/sessions/**/*.jsonl` | Codex CLI transcripts |
 
 ---
 
@@ -130,44 +134,13 @@ python batch_runner.py --from-store $POSTGRES_URL --since 90d --all-weeks --repo
 | `app_state` | one per developer | `total_startups`, `has_used_background_task` |
 | `plans` | one per developer | `total_plans`, `new_plans_since_last_run` |
 | `agent_tasks` | one per agent invocation | `agent_name`, `task_description`, `status`, `enqueued_at` |
-| `background_tasks` | one per agent-less enqueue | `session_id`, `enqueued_at`, `week` (harness M6 background) |
-| `busy_segments` | many per session | `start_ts`, `end_ts`, `is_sidechain` (agent hours) |
+| `background_tasks` | one per agent-less enqueue | `session_id`, `enqueued_at`, `week` |
+| `busy_segments` | many per session | `start_ts`, `end_ts`, `is_sidechain` |
+| `developers` | one per developer | `name`, `email`, `claude_dirs` |
 
-SQLite mirrors these (agent_tasks / background_tasks stored as JSON blobs). `--force` push is a
-**scoped** refresh — deletes + reinserts only the session_ids in the current payload; other
-developers' rows are untouched.
-
----
-
-## Metrics
-
-| ID | Metric | Source |
-|---|---|---|
-| M1 | AI Adoption Index | active days, project breadth |
-| M2 | Agent Hours | busy segments from JSONL — wall-clock (union) vs labor (sum) vs parallelism |
-| M3 | Parallel Agents | `agent_colors_in_session`, `is_sidechain` |
-| M4 | Session Depth | tool call density, code volume, duration |
-| M5 | Orchestration Usage (was Harness) | `permission_mode='plan'` · sub-agent delegation · background tasks (Workflow dropped) |
-| M6 | Skill Invocation | slash commands (`/deep-research`, `/code-review`, …) |
-| M7 | Trust Index | interruption rate, permission mode |
-| M8 | Goal Achievement | facet outcome ratings |
-| M9 | Code Velocity | lines per agent hour (per-week; generated-file rate cap) |
-| M10 | Consistency Score | coefficient of variation of daily agent hours |
-| — | Gini Coefficient | hours inequality across the team |
-| — | Trajectory Slope | team score trend over last 4 weeks |
-| — | AI Native Score | weighted composite (0–100) |
-
-**Thresholds:**
-
-| Score | Label |
-|---|---|
-| 86–100 | AI Native |
-| 71–85 | AI Augmented |
-| 51–70 | AI Assisted |
-| 26–50 | AI Aware |
-| 0–25 | AI Absent |
-
-Agent hours target: **80 hrs/week per developer**. Below 20 hrs → `stuck`.
+SQLite mirrors these tables. Schema is created/evolved exclusively via alembic
+(`alembic/versions/`) — `central_store.py` assumes the schema already exists and raises a clear
+error if it doesn't.
 
 ---
 
@@ -175,27 +148,28 @@ Agent hours target: **80 hrs/week per developer**. Below 20 hrs → `stuck`.
 
 ```
 scrape_data/
-  collectors/          one file per data source (read-only, no side effects)
-    discover.py        finds all ~/.claude* dirs and maps to developer keys
-    sessions.py        parses JSONL → turn events + busy segments (agent hours)
-    session_index.py   JSONL → session_meta-shaped records (SOURCE OF TRUTH)
-    session_meta.py    usage-data/session-meta telemetry (enrichment / orphans)
-    agent_tasks.py     JSONL → agent tasks, background_tasks, ai-titles
-    facets.py          reads usage-data/facets/*.json
-    app_state.py       reads .claude.json
-    plans.py           counts plans/*.md files
-    plugins.py         reads installed_plugins.json
-    settings.py        reads settings.json
-  computers/           MetricComputer subclasses on a singleton registry
-    base.py            ComputeContext + MetricComputer ABC
-    registry.py        topo-orders deps; runs metric + score phases
-    adoption.py M2 · agent_hours.py M3 · parallel_agents.py M4 · depth.py M5
-    harness.py M6 (orchestration) · skills.py M7 · trust.py M8 · outcomes.py M9
-    velocity.py M10 · consistency.py M13 · equity.py M14/M15 · composite.py M1
-  batch_runner.py      orchestrates collect → index → compute → write (local or --from-store)
-  central_store.py     SQLite / PostgreSQL dual backend
-  metrics_store.py     local output JSON + history tracking
-  push.py              per-machine collector → central store
-  validate.py          registry + output sanity checks
-  docs/                metrics.md + 3 plan docs (see CLAUDE.md)
+  src/scrape_data/
+    collectors/          core, ecosystem-agnostic library code
+      registry.py         CollectorRegistry — pipelines register by ecosystem
+      adapter.py           CollectorAdapter — fans out collect/augment across pipelines
+      discover.py          finds all ~/.claude*/~/.codex* dirs, maps to developer keys
+      state.py             CursorStateStore — persisted per-session prompt cursors
+      utils.py             parse_iso, select_sessions_for_push, filter_turn_events
+      models/              DeveloperIdentity, CollectedPayload, CursorState
+      repos/                CentralStoreRepository (thin wrapper over central_store)
+      services/             PushService, ValidationService, PrivacyService
+    ecosystems/
+      claude/               pipeline + sources (sessions, session_index, session_meta,
+                             agent_tasks, facets, app_state, plans, plugins, settings)
+      codex/                pipeline + sources (sessions)
+    central_store.py       SQLite / PostgreSQL dual backend (schema owned by alembic)
+    push.py                composition root — build_registry(), push() (PushService wiring)
+    migrate.py             alembic upgrade_database() wrapper
+    cli.py                 `scrape-data push|migrate|validate` console entrypoint
+  alembic/                versioned schema migrations
+  central_store.py         root shim → scrape_data.central_store (back-compat)
+  push.py                  root shim → scrape_data.push / scrape_data.cli (back-compat, deprecated)
+  push.sh / push.ps1       onboarding scripts: bootstrap venv, pip install -e ., run scrape-data push
+  validate.py              collector accuracy + store completeness checks
+  docs/                    jsonl-session-index-plan.md (see CLAUDE.md)
 ```

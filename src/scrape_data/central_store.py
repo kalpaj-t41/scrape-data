@@ -6,7 +6,7 @@ Supports two backends — detected automatically from the connection string:
   PostgreSQL: pass a URL  e.g. "postgresql://user:pass@host:5432/dbname"
 
 The public interface (push / pull_raw / pushed_session_ids / stats / close)
-is identical for both backends, so push.py and batch_runner.py are unchanged.
+is identical for both backends.
 
 PostgreSQL uses a dedicated 'scrape_data' schema with properly typed columns.
 SQLite uses a flat layout with JSON blobs (simpler for local use).
