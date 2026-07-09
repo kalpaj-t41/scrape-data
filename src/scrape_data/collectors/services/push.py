@@ -93,5 +93,10 @@ class PushService:
                 selection.cursor_state.current_cursors,
             )
             cursor_store.save()
+
+        logger.info("[push] Rows inserted this run:")
+        for key, value in inserted.items():
+            logger.info("         %s %6s rows", f"{key:<20}", value)
+
         store.close()
         return inserted
