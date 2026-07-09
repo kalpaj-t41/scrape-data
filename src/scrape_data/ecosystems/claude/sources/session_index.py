@@ -22,8 +22,8 @@ from collections import Counter, defaultdict
 from datetime import datetime
 from pathlib import Path
 
-from collectors.sessions import _parse_iso, _extract_user_text
-from collectors.session_meta import _account_type
+from .sessions import _parse_iso, _extract_user_text
+from .session_meta import _account_type
 
 _GIT_COMMIT_RE = re.compile(r"\bgit\s+(?:[a-z-]+\s+)*commit\b")
 _GIT_PUSH_RE = re.compile(r"\bgit\s+(?:[a-z-]+\s+)*push\b")

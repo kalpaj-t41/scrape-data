@@ -1,6 +1,5 @@
 """
-Parse Codex session JSONL files and normalize them into the same record shapes
-the existing pipeline already uses for Claude sessions.
+Parse Codex session JSONL files into Codex-native normalized records.
 """
 
 import json
@@ -10,7 +9,7 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .. import discover
+from scrape_data.collectors import discover
 
 logger = logging.getLogger(__name__)
 
@@ -39,17 +38,6 @@ def _week_of(dt: datetime | None) -> str | None:
         return None
     iso = dt.isocalendar()
     return f"{iso.year}-W{iso.week:02d}"
-
-
-def _permission_mode(collab_kind: str | None, approval_policy: str | None) -> str | None:
-    if (collab_kind or "").lower() == "plan":
-        return "plan"
-    return {
-        "never": "bypassPermissions",
-        "on-failure": "acceptEdits",
-        "on-request": "default",
-        "untrusted": "default",
-    }.get((approval_policy or "").lower(), "default")
 
 
 def _tool_flags(tool_counts: Counter) -> dict:
@@ -229,7 +217,8 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                 "assistant_ts": assistant_dt.isoformat() if assistant_dt else None,
                 "agent_ms": agent_ms,
                 "is_sidechain": False,
-                "permission_mode": pending_user["permission_mode"],
+                "approval_policy": pending_user["approval_policy"],
+                "collaboration_mode": pending_user["collaboration_mode"],
                 "tool_uses": pending_user["tool_uses"],
                 "prompt_text": pending_user["prompt_text"],
                 "agent_colors_in_session": 0,
@@ -341,7 +330,8 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                 pending_user = {
                     "ts": ts,
                     "turn_id": cur_turn_id,
-                    "permission_mode": _permission_mode(cur_collab, cur_approval),
+                    "approval_policy": cur_approval,
+                    "collaboration_mode": cur_collab,
                     "tool_uses": [],
                     "prompt_text": text,
                     "answered": False,
@@ -432,7 +422,9 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
     session_meta = {
         "session_id": session_id,
         "developer_key": developer_key,
-        "claude_dir": codex_dir,
+        "codex_dir": codex_dir,
+        "approval_policy": cur_approval,
+        "collaboration_mode": cur_collab,
         "account_type": SOURCE,
         "source": SOURCE,
         "project_path": project_path,
@@ -525,11 +517,12 @@ def augment_developer_map(developer_map: list[dict], home: Path | None = None) -
         key, name, email = _developer_key_for(codex_dir)
         dev = by_key.get(key)
         if dev is None:
-            dev = {"developer_key": key, "name": name, "email": email, "claude_dirs": []}
+            dev = {"developer_key": key, "name": name, "email": email, "claude_dirs": [], "codex_dirs": []}
             by_key[key] = dev
             developer_map.append(dev)
-        if str(codex_dir) not in dev["claude_dirs"]:
-            dev["claude_dirs"].append(str(codex_dir))
+        codex_dirs = dev.setdefault("codex_dirs", [])
+        if str(codex_dir) not in codex_dirs:
+            codex_dirs.append(str(codex_dir))
         if not dev.get("name") and name:
             dev["name"] = name
         if not dev.get("email") and email:

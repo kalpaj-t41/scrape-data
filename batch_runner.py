@@ -24,12 +24,20 @@ import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
+ROOT = Path(__file__).resolve().parent
+SRC = ROOT / "src"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-from collectors import discover, session_meta, session_index, sessions, facets, app_state, plans, plugins, settings, agent_tasks
+from scrape_data.collectors import discover
+from scrape_data.ecosystems.claude.sources import agent_tasks, app_state, facets, plans, plugins, session_index, session_meta, sessions, settings
+from scrape_data.ecosystems.codex.sources import sessions as codex_sessions
 from computers import registry, ComputeContext
 from metrics_store import MetricsStore
 from central_store import CentralStore
+from scrape_data.collectors.services import ComputeService
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +97,16 @@ def _collect(developer_map: list[dict], since: datetime, store: MetricsStore, da
         logger.info(f"[batch]   session universe: {len(jsonl_sessions)} JSONL (primary) + "
                     f"{orphans} telemetry-only orphans = {len(raw_session_metas)} "
                     f"(telemetry had {tele})")
+
+        if codex_sessions.find_codex_dirs():
+            codex_raw = codex_sessions.collect(developer_map, since=since)
+            existing_session_ids = {meta["session_id"] for meta in raw_session_metas}
+            raw_session_metas.extend(
+                meta for meta in codex_raw["session_metas"]
+                if meta["session_id"] not in existing_session_ids
+            )
+            raw_turn_events.extend(codex_raw["turn_events"])
+            raw_busy_segments.extend(codex_raw["busy_segments"])
 
     return {
         "session_metas":   raw_session_metas,
@@ -189,10 +207,7 @@ def _pull_raw(since: datetime, store: MetricsStore, daily_only: bool, central_db
     if central_db:
         logger.info(f"[batch] Reading from central store: {central_db}")
         logger.info(f"[batch] Period: since {since.date().isoformat()}")
-        cs = CentralStore(central_db)
-        raw = cs.pull_raw(since=since)
-        dev_name_map = cs.developer_names()
-        cs.close()
+        raw, dev_name_map = ComputeService(store_factory=CentralStore).load_raw(central_db=central_db, since=since)
         logger.info(f"[batch]   {len(raw['session_metas'])} sessions, "
                     f"{len(raw['turn_events'])} turn events from store")
         return raw, dev_name_map
@@ -200,6 +215,7 @@ def _pull_raw(since: datetime, store: MetricsStore, daily_only: bool, central_db
         logger.info(f"[batch] Starting {'daily' if daily_only else 'weekly'} run")
         logger.info(f"[batch] Period: since {since.date().isoformat()}")
         developer_map = discover.build_developer_map()
+        codex_sessions.augment_developer_map(developer_map)
         logger.info(f"[batch]   Found {len(developer_map)} developer(s)")
         raw = _collect(developer_map, since, store, daily_only)
         dev_name_map = {d["developer_key"]: d.get("name") or d["developer_key"][:12]

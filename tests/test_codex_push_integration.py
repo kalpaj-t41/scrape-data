@@ -58,6 +58,7 @@ def test_push_includes_codex_sessions_in_cursor_selection(monkeypatch):
                 "name": "dev",
                 "email": "dev@example.com",
                 "claude_dirs": ["/home/dev/.claude"],
+                "codex_dirs": [],
             }
         ])
         monkeypatch.setattr(push.session_index, "collect_latest_prompts", lambda developer_map, since=None: {})
@@ -83,7 +84,7 @@ def test_push_includes_codex_sessions_in_cursor_selection(monkeypatch):
                     {
                         "session_id": "C1",
                         "developer_key": "D1",
-                        "claude_dir": "/home/dev/.codex",
+                        "codex_dir": "/home/dev/.codex",
                         "account_type": "codex",
                         "source": "codex",
                         "last_prompt_ts": "2026-07-07T10:00:00+00:00",

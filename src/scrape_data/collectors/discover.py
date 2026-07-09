@@ -6,7 +6,8 @@ Output schema:
     "developer_key": str,       # SHA-256(email) or SHA-256(hostname) — stable ID
     "name":          str | None,
     "email":         str | None,
-    "claude_dirs":   [str, ...] # all .claude* dirs belonging to this developer
+    "claude_dirs":   [str, ...] # Claude roots belonging to this developer
+    "codex_dirs":    [str, ...] # Codex roots belonging to this developer
   }
 """
 
@@ -141,6 +142,7 @@ def build_developer_map(home: Path | None = None) -> list[dict]:
                 "name": name,
                 "email": email,
                 "claude_dirs": [],
+                "codex_dirs": [],
             }
         grouped[key]["claude_dirs"].append(str(d))
         # Fill in name/email if missing

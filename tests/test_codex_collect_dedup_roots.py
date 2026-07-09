@@ -4,9 +4,14 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-from collectors.codex import sessions as codex_sessions  # noqa: E402
+from scrape_data.ecosystems.codex.sources import sessions as codex_sessions  # noqa: E402
 
 
 def _write_session(base: Path, rel_path: str, session_id: str, prompt: str) -> None:
@@ -57,6 +62,6 @@ def test_collect_ignores_broken_codex_roots(tmp_path: Path):
 
     metas = {meta["session_id"]: meta for meta in raw["session_metas"]}
     assert set(metas) == {"OVERLAP"}
-    assert metas["OVERLAP"]["claude_dir"] == str(home / ".codex")
+    assert metas["OVERLAP"]["codex_dir"] == str(home / ".codex")
     assert len([turn for turn in raw["turn_events"] if turn["session_id"] == "OVERLAP"]) == 1
     assert "BROKEN_ONLY" not in {turn["session_id"] for turn in raw["turn_events"]}

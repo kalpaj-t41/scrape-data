@@ -21,9 +21,15 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
+ROOT = Path(__file__).resolve().parent
+SRC = ROOT / "src"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-from collectors import discover, session_meta, sessions, agent_tasks
+from scrape_data.collectors import discover
+from scrape_data.ecosystems.claude.sources import agent_tasks, session_meta, sessions
 from computers import registry as _registry
 from computers.base import MetricComputer, ComputeContext
 

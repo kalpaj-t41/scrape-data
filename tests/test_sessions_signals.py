@@ -16,9 +16,14 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-from collectors.sessions import (  # noqa: E402
+from scrape_data.ecosystems.claude.sources.sessions import (  # noqa: E402
     _signals_from_jsonl, _read_agent_meta, collect_segments,
 )
 
@@ -131,7 +136,7 @@ def test_segment_ended_in_interrupt():
 def test_collect_segments_shape_unchanged():
     """KTD2 regression guard: the existing busy-segment record stays exactly the
     5 timing fields — the new signal stream must not leak into it."""
-    from collectors.sessions import _segments_from_jsonl
+    from scrape_data.ecosystems.claude.sources.sessions import _segments_from_jsonl
     path = _write_jsonl([
         _human("2026-06-24T10:00:00Z"),
         _tool_use("2026-06-24T10:00:05Z", "t1", "Bash", {"command": "echo hi"}),

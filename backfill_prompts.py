@@ -19,10 +19,15 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).parent))
+ROOT = Path(__file__).resolve().parent
+SRC = ROOT / "src"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
 from central_store import CentralStore
-from collectors.sessions import _extract_user_text, _parse_iso
+from scrape_data.ecosystems.claude.sources.sessions import _extract_user_text, _parse_iso
 
 logger = logging.getLogger(__name__)
 

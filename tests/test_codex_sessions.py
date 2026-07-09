@@ -3,9 +3,14 @@ import os
 import sys
 from pathlib import Path
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
 
-from collectors.codex import sessions as codex_sessions  # noqa: E402
+from scrape_data.ecosystems.codex.sources import sessions as codex_sessions  # noqa: E402
 
 
 def _write_codex_session(base: Path, rel_path: str, records: list[dict]) -> Path:
@@ -138,7 +143,8 @@ def test_codex_collect_uses_task_lifecycle_custom_tools_and_patch_signals(tmp_pa
     assert turn["prompt_text"] == "hello"
     assert turn["assistant_ts"] == "2026-07-03T06:00:09+00:00"
     assert turn["agent_ms"] == 6000.0
-    assert turn["permission_mode"] == "default"
+    assert turn["approval_policy"] == "on-request"
+    assert turn["collaboration_mode"] == "default"
 
     assert segment["start_ts"] == "2026-07-03T06:00:01+00:00"
     assert segment["end_ts"] == "2026-07-03T06:00:10+00:00"
@@ -182,7 +188,8 @@ def test_codex_collect_falls_back_without_task_lifecycle(tmp_path: Path):
     segment = raw["busy_segments"][0]
 
     assert turn["agent_ms"] == 3000.0
-    assert turn["permission_mode"] == "bypassPermissions"
+    assert turn["approval_policy"] == "never"
+    assert turn["collaboration_mode"] == "default"
     assert turn["prompt_text"] == "fallback"
     assert segment["start_ts"] == "2026-07-03T07:00:02+00:00"
     assert segment["end_ts"] == "2026-07-03T07:00:05+00:00"

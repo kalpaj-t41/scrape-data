@@ -1,4 +1,6 @@
-# PostgreSQL backend (optional — only needed when pushing to / reading from PostgreSQL)
+# Database and migrations
+SQLAlchemy>=2.0
+alembic>=1.13
 psycopg2-binary>=2.9
 
 # All other dependencies are Python standard library (>=3.11):
