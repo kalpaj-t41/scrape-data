@@ -97,7 +97,15 @@ payload; other developers' rows are untouched.
 | `--database-url` | `POSTGRES_URL` env | SQLite or PostgreSQL URL to run alembic migrations against |
 | `--revision` | `head` | Target alembic revision |
 
-### `validate.py`
+### `scrape-data validate`
+
+```bash
+scrape-data validate                  # local data only
+scrape-data validate --since 30d      # restrict window
+scrape-data validate --from-store <db-url-or-path>  # also check store completeness
+```
+
+Legacy direct script usage still works:
 
 ```bash
 python3 validate.py                  # local data only

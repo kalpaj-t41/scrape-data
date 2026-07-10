@@ -5,6 +5,7 @@ import logging
 import os
 
 from scrape_data.migrate import upgrade_database
+from scrape_data.validate import main as validate_main
 
 
 def main() -> None:
@@ -19,7 +20,9 @@ def main() -> None:
     push_parser.add_argument("--force", action="store_true")
     push_parser.add_argument("--dry-run", action="store_true")
 
-    subparsers.add_parser("validate")
+    validate_parser = subparsers.add_parser("validate")
+    validate_parser.add_argument("--since", default=None)
+    validate_parser.add_argument("--from-store", default=None, metavar="DSN")
     migrate_parser = subparsers.add_parser("migrate")
     migrate_parser.add_argument("--database-url", default=None)
     migrate_parser.add_argument("--revision", default="head")
@@ -45,7 +48,10 @@ def main() -> None:
         )
         return
     if args.command == "validate":
-        raise SystemExit("validate is not wired yet")
+        raise SystemExit(validate_main([
+            *([] if args.since is None else ["--since", args.since]),
+            *([] if args.from_store is None else ["--from-store", args.from_store]),
+        ]))
     raise SystemExit(f"{args.command} is not wired to the legacy entrypoints yet")
 
 
