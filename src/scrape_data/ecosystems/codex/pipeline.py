@@ -1,3 +1,7 @@
+"""
+Coordinate Codex session collection into one ecosystem payload for push and compute.
+"""
+
 from __future__ import annotations
 
 from pathlib import Path

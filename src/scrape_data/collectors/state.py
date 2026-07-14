@@ -1,3 +1,7 @@
+"""
+Persist per-session cursor state so pushes can run incrementally.
+"""
+
 from __future__ import annotations
 
 import json

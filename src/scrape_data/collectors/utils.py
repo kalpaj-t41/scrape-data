@@ -1,3 +1,7 @@
+"""
+Provide shared helpers for incremental session selection and turn-event filtering.
+"""
+
 from __future__ import annotations
 
 from datetime import datetime

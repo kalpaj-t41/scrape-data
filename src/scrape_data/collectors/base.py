@@ -1,3 +1,7 @@
+"""
+Define the shared request and pipeline interface used by collector ecosystems.
+"""
+
 from __future__ import annotations
 
 from dataclasses import dataclass

@@ -1,3 +1,7 @@
+"""
+Run all registered collector pipelines behind one adapter interface.
+"""
+
 from __future__ import annotations
 
 from scrape_data.collectors.registry import CollectorRegistry
@@ -41,4 +45,3 @@ class CollectorAdapter:
                 )
             )
         return selections
-

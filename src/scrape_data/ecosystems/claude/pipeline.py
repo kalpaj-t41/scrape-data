@@ -1,3 +1,7 @@
+"""
+Coordinate Claude data collection into one ecosystem payload for push and compute.
+"""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -111,5 +115,4 @@ class ClaudeCollectorPipeline:
             selected_session_ids=selected_session_ids,
         )
         return payload, cursor_state
-
 
