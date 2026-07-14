@@ -30,6 +30,10 @@ def _sha256(value: str) -> str:
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def serial_fallback_key(serial: str) -> str:
+    return _sha256(f"serial:{serial}")
+
+
 def _normalize_serial(value: str | None) -> str | None:
     if not value:
         return None
@@ -178,6 +182,14 @@ def get_machine_identity(
     tmp.write_text(json.dumps(captured, indent=2, sort_keys=True))
     tmp.replace(cache_path)
     return captured
+
+
+def machine_serial_id(path: Path | None = None, *, allow_create: bool = False) -> str | None:
+    identity = get_machine_identity(path, allow_create=allow_create)
+    if not identity:
+        return None
+    value = identity.get("serial")
+    return value if isinstance(value, str) and value else None
 
 
 def machine_serial_hash(path: Path | None = None, *, allow_create: bool = False) -> str | None:

@@ -47,15 +47,15 @@ def test_build_developer_map_uses_machine_serial_when_git_email_missing(tmp_path
 
     monkeypatch.setattr(discover, "_git_identity", lambda cwd=None: ("Dev User", None))
     monkeypatch.setattr(
-        "scrape_data.collectors.machine_identity.machine_serial_hash",
-        lambda path=None, allow_create=False: "serial-hash-123" if allow_create else None,
+        "scrape_data.collectors.machine_identity.machine_serial_id",
+        lambda path=None, allow_create=False: "SERIAL-123" if allow_create else None,
     )
 
     developer_map = discover.build_developer_map(home=home, machine_identity_path=tmp_path / "mid.json")
 
     assert len(developer_map) == 1
-    assert developer_map[0]["developer_key"] == "serial-hash-123"
-    assert developer_map[0]["machine_serial_hash"] == "serial-hash-123"
+    assert developer_map[0]["developer_key"] == discover._machine_identity_module.serial_fallback_key("SERIAL-123")
+    assert developer_map[0]["machine_serial_id"] == "SERIAL-123"
     assert developer_map[0]["email"] is None
 
 
@@ -67,21 +67,21 @@ def test_build_developer_map_skips_machine_identity_when_git_email_exists(tmp_pa
 
     monkeypatch.setattr(discover, "_git_identity", lambda cwd=None: ("Dev User", "dev@example.com"))
 
-    def fake_machine_serial_hash(path=None, allow_create=False):
+    def fake_machine_serial_id(path=None, allow_create=False):
         calls["count"] += 1
-        return "serial-hash-123"
+        return "SERIAL-123"
 
     monkeypatch.setattr(
-        "scrape_data.collectors.machine_identity.machine_serial_hash",
-        fake_machine_serial_hash,
+        "scrape_data.collectors.machine_identity.machine_serial_id",
+        fake_machine_serial_id,
     )
 
     developer_map = discover.build_developer_map(home=home, machine_identity_path=tmp_path / "mid.json")
 
     assert len(developer_map) == 1
     assert developer_map[0]["developer_key"] == discover._sha256("dev@example.com")
-    assert developer_map[0]["machine_serial_hash"] is None
-    assert calls["count"] == 0
+    assert developer_map[0]["machine_serial_id"] == "SERIAL-123"
+    assert calls["count"] == 1
 
 
 def test_codex_augment_developer_map_uses_machine_serial_fallback(tmp_path: Path, monkeypatch):
@@ -92,25 +92,25 @@ def test_codex_augment_developer_map_uses_machine_serial_fallback(tmp_path: Path
     monkeypatch.setattr(codex_sessions, "find_codex_dirs", lambda home=None: [codex_dir])
     monkeypatch.setattr(discover, "_git_identity", lambda cwd=None: ("Codex Dev", None))
     monkeypatch.setattr(
-        "scrape_data.collectors.machine_identity.machine_serial_hash",
-        lambda path=None, allow_create=False: "serial-hash-xyz" if allow_create else None,
+        "scrape_data.collectors.machine_identity.machine_serial_id",
+        lambda path=None, allow_create=False: "SERIAL-XYZ" if allow_create else None,
     )
 
     augmented = codex_sessions.augment_developer_map([], home=home)
 
     assert augmented == [
         {
-            "developer_key": "serial-hash-xyz",
+            "developer_key": codex_sessions.machine_identity.serial_fallback_key("SERIAL-XYZ"),
             "name": "Codex Dev",
             "email": None,
-            "machine_serial_hash": "serial-hash-xyz",
+            "machine_serial_id": "SERIAL-XYZ",
             "claude_dirs": [],
             "codex_dirs": [str(codex_dir)],
         }
     ]
 
 
-def test_sqlite_upsert_developers_persists_machine_serial_hash(tmp_path: Path):
+def test_sqlite_upsert_developers_persists_machine_serial_id(tmp_path: Path):
     db_path = tmp_path / "central.db"
     conn = sqlite3.connect(db_path)
     conn.execute("CREATE TABLE session_metas (session_id TEXT PRIMARY KEY)")
@@ -120,7 +120,7 @@ def test_sqlite_upsert_developers_persists_machine_serial_hash(tmp_path: Path):
             developer_key TEXT PRIMARY KEY,
             name TEXT,
             email TEXT,
-            machine_serial_hash TEXT,
+            machine_serial_id TEXT,
             claude_dirs TEXT,
             pushed_at TEXT NOT NULL
         )
@@ -134,19 +134,19 @@ def test_sqlite_upsert_developers_persists_machine_serial_hash(tmp_path: Path):
         store.upsert_developers(
             [
                 {
-                    "developer_key": "serial-hash-xyz",
+                    "developer_key": "serial-key-xyz",
                     "name": "Codex Dev",
                     "email": None,
-                    "machine_serial_hash": "serial-hash-xyz",
+                    "machine_serial_id": "SERIAL-XYZ",
                     "claude_dirs": ["/home/dev/.claude"],
                 }
             ]
         )
         row = store._fetchall(
-            "SELECT developer_key, machine_serial_hash FROM developers WHERE developer_key = ?",
-            ("serial-hash-xyz",),
+            "SELECT developer_key, machine_serial_id FROM developers WHERE developer_key = ?",
+            ("serial-key-xyz",),
         )[0]
     finally:
         store.close()
 
-    assert row == ("serial-hash-xyz", "serial-hash-xyz")
+    assert row == ("serial-key-xyz", "SERIAL-XYZ")

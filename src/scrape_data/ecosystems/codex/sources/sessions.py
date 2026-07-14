@@ -509,14 +509,14 @@ def _developer_key_for(
     allow_machine_identity_create: bool = False,
 ) -> tuple[str, str | None, str | None, str | None]:
     name, email = discover._git_identity()
-    if email:
-        return discover._sha256(email), name, email, None
-
-    serial_hash = machine_identity.machine_serial_hash(
+    serial_id = machine_identity.machine_serial_id(
         allow_create=allow_machine_identity_create,
     )
-    if serial_hash:
-        return serial_hash, name, email, serial_hash
+    if email:
+        return discover._sha256(email), name, email, serial_id
+
+    if serial_id:
+        return machine_identity.serial_fallback_key(serial_id), name, email, serial_id
 
     import socket
 
@@ -526,7 +526,7 @@ def _developer_key_for(
 def augment_developer_map(developer_map: list[dict], home: Path | None = None) -> list[dict]:
     by_key = {dev["developer_key"]: dev for dev in developer_map}
     for codex_dir in find_codex_dirs(home):
-        key, name, email, serial_hash = _developer_key_for(
+        key, name, email, serial_id = _developer_key_for(
             codex_dir,
             allow_machine_identity_create=True,
         )
@@ -536,7 +536,7 @@ def augment_developer_map(developer_map: list[dict], home: Path | None = None) -
                 "developer_key": key,
                 "name": name,
                 "email": email,
-                "machine_serial_hash": serial_hash,
+                "machine_serial_id": serial_id,
                 "claude_dirs": [],
                 "codex_dirs": [],
             }
@@ -549,8 +549,8 @@ def augment_developer_map(developer_map: list[dict], home: Path | None = None) -
             dev["name"] = name
         if not dev.get("email") and email:
             dev["email"] = email
-        if not dev.get("machine_serial_hash") and serial_hash:
-            dev["machine_serial_hash"] = serial_hash
+        if not dev.get("machine_serial_id") and serial_id:
+            dev["machine_serial_id"] = serial_id
     return developer_map
 
 
@@ -580,7 +580,7 @@ def collect(
     seen_session_ids: set[str] = set()
 
     for codex_dir in sorted(find_codex_dirs(home), key=str):
-        key, _name, email, _serial_hash = _developer_key_for(codex_dir)
+        key, _name, email, _serial_id = _developer_key_for(codex_dir)
         if email and email.strip().lower() in email_to_key:
             key = email_to_key[email.strip().lower()]
 
@@ -624,7 +624,7 @@ def collect_one(
             if email:
                 email_to_key[email] = dev["developer_key"]
 
-    key, _name, email, _serial_hash = _developer_key_for(codex_dir)
+    key, _name, email, _serial_id = _developer_key_for(codex_dir)
     if email and email.strip().lower() in email_to_key:
         key = email_to_key[email.strip().lower()]
 

@@ -6,7 +6,7 @@ Output schema:
     "developer_key": str,       # SHA-256(email) or fallback identity hash — stable ID
     "name":          str | None,
     "email":         str | None,
-    "machine_serial_hash": str | None,
+    "machine_serial_id": str | None,
     "claude_dirs":   [str, ...] # Claude roots belonging to this developer
     "codex_dirs":    [str, ...] # Codex roots belonging to this developer
   }
@@ -84,12 +84,12 @@ def _fallback_key(
     *,
     email: str | None,
     fallback_token: str,
-    machine_serial_hash: str | None,
+    machine_serial_id: str | None,
 ) -> str:
     if email:
         return _sha256(email)
-    if machine_serial_hash:
-        return machine_serial_hash
+    if machine_serial_id:
+        return _machine_identity_module.serial_fallback_key(machine_serial_id)
     return _sha256(fallback_token)
 
 
@@ -101,8 +101,8 @@ def _developer_key_from_dir(
 ) -> tuple[str, str | None, str | None, str | None]:
     """
     Derive developer_key for a given .claude* directory.
-    Priority: git config email → machine serial hash → hostname fallback.
-    Returns (developer_key, name, email, machine_serial_hash).
+    Priority: git config email → machine serial id → hostname fallback.
+    Returns (developer_key, name, email, machine_serial_id).
     """
     # Try git identity from within any project directory in this claude dir
     projects_dir = claude_dir / "projects"
@@ -119,23 +119,21 @@ def _developer_key_from_dir(
     if not email:
         name, email = _git_identity()
 
-    machine_serial_hash = None
-    if not email:
-        machine_serial_hash = _machine_identity_module.machine_serial_hash(
-            machine_identity_path,
-            allow_create=allow_machine_identity_create,
-        )
+    machine_serial_id = _machine_identity_module.machine_serial_id(
+        machine_identity_path,
+        allow_create=allow_machine_identity_create,
+    )
 
     hostname = socket.gethostname()
     return (
         _fallback_key(
             email=email,
             fallback_token=hostname + str(claude_dir),
-            machine_serial_hash=machine_serial_hash,
+            machine_serial_id=machine_serial_id,
         ),
         name,
         email,
-        machine_serial_hash,
+        machine_serial_id,
     )
 
 
@@ -173,7 +171,7 @@ def build_developer_map(
     grouped: dict[str, dict] = {}
 
     for d in claude_dirs:
-        key, name, email, machine_serial_hash = _developer_key_from_dir(
+        key, name, email, machine_serial_id = _developer_key_from_dir(
             d,
             machine_identity_path=machine_identity_path,
             allow_machine_identity_create=True,
@@ -183,7 +181,7 @@ def build_developer_map(
                 "developer_key": key,
                 "name": name,
                 "email": email,
-                "machine_serial_hash": machine_serial_hash,
+                "machine_serial_id": machine_serial_id,
                 "claude_dirs": [],
                 "codex_dirs": [],
             }
@@ -193,8 +191,8 @@ def build_developer_map(
             grouped[key]["name"] = name
         if not grouped[key]["email"] and email:
             grouped[key]["email"] = email
-        if not grouped[key].get("machine_serial_hash") and machine_serial_hash:
-            grouped[key]["machine_serial_hash"] = machine_serial_hash
+        if not grouped[key].get("machine_serial_id") and machine_serial_id:
+            grouped[key]["machine_serial_id"] = machine_serial_id
 
     return list(grouped.values())
 

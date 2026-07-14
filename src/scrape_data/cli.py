@@ -4,6 +4,7 @@ import argparse
 import logging
 import os
 
+from scrape_data.collectors.machine_identity import get_machine_identity
 from scrape_data.migrate import upgrade_database
 from scrape_data.validate import main as validate_main
 
@@ -26,6 +27,7 @@ def main() -> None:
     migrate_parser = subparsers.add_parser("migrate")
     migrate_parser.add_argument("--database-url", default=None)
     migrate_parser.add_argument("--revision", default="head")
+    subparsers.add_parser("ensure-machine-identity")
 
     args = parser.parse_args()
     if args.command == "migrate":
@@ -46,6 +48,11 @@ def main() -> None:
             dry_run=args.dry_run,
             force=args.force,
         )
+        return
+    if args.command == "ensure-machine-identity":
+        identity = get_machine_identity(allow_create=True)
+        if not identity or not identity.get("serial"):
+            raise SystemExit("machine serial id unavailable")
         return
     if args.command == "validate":
         raise SystemExit(validate_main([

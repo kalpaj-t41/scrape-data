@@ -174,7 +174,7 @@ CREATE TABLE IF NOT EXISTS developers (
     developer_key TEXT PRIMARY KEY,
     name          TEXT,
     email         TEXT,
-    machine_serial_hash TEXT,
+    machine_serial_id TEXT,
     claude_dirs   TEXT,
     pushed_at     TEXT NOT NULL
 );
@@ -404,7 +404,7 @@ class _BaseStore:
                     "developer_key": key,
                     "name":          dev.get("name"),
                     "email":         dev.get("email"),
-                    "machine_serial_hash": dev.get("machine_serial_hash"),
+                    "machine_serial_id": dev.get("machine_serial_id"),
                     "claude_dirs":   _json.dumps(dev.get("claude_dirs", [])),
                     "pushed_at":     now,
                 },
@@ -1508,14 +1508,14 @@ class _PostgresStore:
             cur.execute(
                 """
                 INSERT INTO scrape_data.developers
-                    (developer_key, name, email, machine_serial_hash, claude_dirs, pushed_at)
+                    (developer_key, name, email, machine_serial_id, claude_dirs, pushed_at)
                 VALUES (%s, %s, %s, %s, %s, %s)
                 ON CONFLICT (developer_key) DO UPDATE
                     SET name        = COALESCE(EXCLUDED.name, scrape_data.developers.name),
                         email       = COALESCE(EXCLUDED.email, scrape_data.developers.email),
-                        machine_serial_hash = COALESCE(
-                            EXCLUDED.machine_serial_hash,
-                            scrape_data.developers.machine_serial_hash
+                        machine_serial_id = COALESCE(
+                            EXCLUDED.machine_serial_id,
+                            scrape_data.developers.machine_serial_id
                         ),
                         claude_dirs = EXCLUDED.claude_dirs,
                         pushed_at   = EXCLUDED.pushed_at
@@ -1524,7 +1524,7 @@ class _PostgresStore:
                     key,
                     dev.get("name"),
                     dev.get("email"),
-                    dev.get("machine_serial_hash"),
+                    dev.get("machine_serial_id"),
                     Json(dev.get("claude_dirs", [])),
                     now,
                 ),

@@ -35,8 +35,10 @@ def test_upgrade_database_fresh_sqlite_reaches_head(tmp_path: Path):
 
     upgrade_database(f"sqlite:///{db_path}")
 
-    assert _sqlite_version(db_path) == "0002_add_machine_serial_hash_to_developers"
-    assert "machine_serial_hash" in _sqlite_columns(db_path, "developers")
+    assert _sqlite_version(db_path) == "0003_replace_machine_serial_hash_with_id"
+    columns = _sqlite_columns(db_path, "developers")
+    assert "machine_serial_id" in columns
+    assert "machine_serial_hash" not in columns
 
 
 def test_upgrade_database_tolerates_existing_machine_serial_hash_at_0001(tmp_path: Path):
@@ -53,5 +55,7 @@ def test_upgrade_database_tolerates_existing_machine_serial_hash_at_0001(tmp_pat
 
     upgrade_database(f"sqlite:///{db_path}")
 
-    assert _sqlite_version(db_path) == "0002_add_machine_serial_hash_to_developers"
-    assert "machine_serial_hash" in _sqlite_columns(db_path, "developers")
+    assert _sqlite_version(db_path) == "0003_replace_machine_serial_hash_with_id"
+    columns = _sqlite_columns(db_path, "developers")
+    assert "machine_serial_id" in columns
+    assert "machine_serial_hash" not in columns
