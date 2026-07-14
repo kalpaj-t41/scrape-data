@@ -51,7 +51,11 @@ def test_build_developer_map_uses_machine_serial_when_git_email_missing(tmp_path
         lambda path=None, allow_create=False: "SERIAL-123" if allow_create else None,
     )
 
-    developer_map = discover.build_developer_map(home=home, machine_identity_path=tmp_path / "mid.json")
+    developer_map = discover.build_developer_map(
+        home=home,
+        machine_identity_path=tmp_path / "mid.json",
+        allow_machine_identity_create=True,
+    )
 
     assert len(developer_map) == 1
     assert developer_map[0]["developer_key"] == discover._machine_identity_module.serial_fallback_key("SERIAL-123")
@@ -76,11 +80,39 @@ def test_build_developer_map_skips_machine_identity_when_git_email_exists(tmp_pa
         fake_machine_serial_id,
     )
 
-    developer_map = discover.build_developer_map(home=home, machine_identity_path=tmp_path / "mid.json")
+    developer_map = discover.build_developer_map(
+        home=home,
+        machine_identity_path=tmp_path / "mid.json",
+        allow_machine_identity_create=True,
+    )
 
     assert len(developer_map) == 1
     assert developer_map[0]["developer_key"] == discover._sha256("dev@example.com")
     assert developer_map[0]["machine_serial_id"] == "SERIAL-123"
+    assert calls["count"] == 1
+
+
+def test_build_developer_map_does_not_create_machine_identity_by_default(tmp_path: Path, monkeypatch):
+    home = tmp_path / "home"
+    claude_dir = home / ".claude"
+    (claude_dir / "projects").mkdir(parents=True)
+    calls = {"count": 0}
+
+    monkeypatch.setattr(discover, "_git_identity", lambda cwd=None: ("Dev User", None))
+
+    def fake_machine_serial_id(path=None, allow_create=False):
+        calls["count"] += 1
+        return None
+
+    monkeypatch.setattr(
+        "scrape_data.collectors.machine_identity.machine_serial_id",
+        fake_machine_serial_id,
+    )
+
+    developer_map = discover.build_developer_map(home=home, machine_identity_path=tmp_path / "mid.json")
+
+    assert len(developer_map) == 1
+    assert developer_map[0]["machine_serial_id"] is None
     assert calls["count"] == 1
 
 

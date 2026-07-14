@@ -4,7 +4,9 @@ import json
 import os
 import platform
 import re
+import shutil
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -79,6 +81,37 @@ def _run_serial_command(command: list[str], timeout: int = 10) -> str | None:
     return output
 
 
+def _sudo_command_output(command: list[str], timeout: int = 15) -> str | None:
+    try:
+        if os.isatty(0):
+            return _run_serial_command(["sudo", *command], timeout=timeout)
+    except Exception:
+        pass
+
+    if (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")) and shutil.which("zenity"):
+        with tempfile.NamedTemporaryFile("w", delete=False) as helper:
+            helper.write("#!/bin/sh\nexec zenity --password --title='Authentication Required'\n")
+            helper_path = Path(helper.name)
+        try:
+            helper_path.chmod(0o700)
+            env = dict(os.environ)
+            env["SUDO_ASKPASS"] = str(helper_path)
+            return subprocess.check_output(
+                ["sudo", "-A", *command],
+                text=True,
+                timeout=timeout,
+                env=env,
+            )
+        except Exception:
+            pass
+        finally:
+            helper_path.unlink(missing_ok=True)
+
+    if shutil.which("pkexec"):
+        return _run_serial_command(["pkexec", *command], timeout=timeout)
+    return None
+
+
 def _linux_identity() -> tuple[str | None, str | None]:
     sysfs_path = Path("/sys/class/dmi/id/product_serial")
     try:
@@ -86,11 +119,11 @@ def _linux_identity() -> tuple[str | None, str | None]:
     except Exception:
         pass
 
-    serial = _normalize_serial(_run_serial_command(["sudo", "cat", str(sysfs_path)]))
+    serial = _normalize_serial(_sudo_command_output(["cat", str(sysfs_path)]))
     if serial:
         return serial, "sudo-sysfs"
 
-    serial = _normalize_serial(_run_serial_command(["sudo", "dmidecode", "-s", "system-serial-number"]))
+    serial = _normalize_serial(_sudo_command_output(["dmidecode", "-s", "system-serial-number"]))
     if serial:
         return serial, "dmidecode"
     return None, None

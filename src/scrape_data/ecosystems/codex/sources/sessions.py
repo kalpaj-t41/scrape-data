@@ -528,7 +528,7 @@ def augment_developer_map(developer_map: list[dict], home: Path | None = None) -
     for codex_dir in find_codex_dirs(home):
         key, name, email, serial_id = _developer_key_for(
             codex_dir,
-            allow_machine_identity_create=True,
+            allow_machine_identity_create=False,
         )
         dev = by_key.get(key)
         if dev is None:

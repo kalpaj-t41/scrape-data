@@ -162,6 +162,7 @@ def build_developer_map(
     home: Path | None = None,
     *,
     machine_identity_path: Path | None = None,
+    allow_machine_identity_create: bool = False,
 ) -> list[dict]:
     """
     Build a list of developer identity records, one per unique developer_key.
@@ -174,7 +175,7 @@ def build_developer_map(
         key, name, email, machine_serial_id = _developer_key_from_dir(
             d,
             machine_identity_path=machine_identity_path,
-            allow_machine_identity_create=True,
+            allow_machine_identity_create=allow_machine_identity_create,
         )
         if key not in grouped:
             grouped[key] = {
