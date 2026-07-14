@@ -1,0 +1,152 @@
+import json
+import sqlite3
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(SRC) not in sys.path:
+    sys.path.insert(0, str(SRC))
+
+from scrape_data.collectors import discover  # noqa: E402
+from scrape_data.collectors.machine_identity import get_machine_identity  # noqa: E402
+from scrape_data.central_store import _SQLiteStore  # noqa: E402
+from scrape_data.ecosystems.codex.sources import sessions as codex_sessions  # noqa: E402
+
+
+def test_machine_identity_cache_written_once(tmp_path: Path, monkeypatch):
+    cache_path = tmp_path / ".claude-metrics" / "machine_identity.json"
+    calls = {"count": 0}
+
+    def fake_capture():
+        calls["count"] += 1
+        return {
+            "serial": "SER-001",
+            "serial_hash": "hash-001",
+            "platform": "linux",
+            "source": "sudo-sysfs",
+            "captured_at": "2026-07-14T00:00:00+00:00",
+        }
+
+    monkeypatch.setattr("scrape_data.collectors.machine_identity._capture_identity", fake_capture)
+
+    first = get_machine_identity(cache_path, allow_create=True)
+    second = get_machine_identity(cache_path, allow_create=True)
+
+    assert first == second
+    assert calls["count"] == 1
+    assert json.loads(cache_path.read_text())["serial"] == "SER-001"
+
+
+def test_build_developer_map_uses_machine_serial_when_git_email_missing(tmp_path: Path, monkeypatch):
+    home = tmp_path / "home"
+    claude_dir = home / ".claude"
+    (claude_dir / "projects").mkdir(parents=True)
+
+    monkeypatch.setattr(discover, "_git_identity", lambda cwd=None: ("Dev User", None))
+    monkeypatch.setattr(
+        "scrape_data.collectors.machine_identity.machine_serial_hash",
+        lambda path=None, allow_create=False: "serial-hash-123" if allow_create else None,
+    )
+
+    developer_map = discover.build_developer_map(home=home, machine_identity_path=tmp_path / "mid.json")
+
+    assert len(developer_map) == 1
+    assert developer_map[0]["developer_key"] == "serial-hash-123"
+    assert developer_map[0]["machine_serial_hash"] == "serial-hash-123"
+    assert developer_map[0]["email"] is None
+
+
+def test_build_developer_map_skips_machine_identity_when_git_email_exists(tmp_path: Path, monkeypatch):
+    home = tmp_path / "home"
+    claude_dir = home / ".claude"
+    (claude_dir / "projects").mkdir(parents=True)
+    calls = {"count": 0}
+
+    monkeypatch.setattr(discover, "_git_identity", lambda cwd=None: ("Dev User", "dev@example.com"))
+
+    def fake_machine_serial_hash(path=None, allow_create=False):
+        calls["count"] += 1
+        return "serial-hash-123"
+
+    monkeypatch.setattr(
+        "scrape_data.collectors.machine_identity.machine_serial_hash",
+        fake_machine_serial_hash,
+    )
+
+    developer_map = discover.build_developer_map(home=home, machine_identity_path=tmp_path / "mid.json")
+
+    assert len(developer_map) == 1
+    assert developer_map[0]["developer_key"] == discover._sha256("dev@example.com")
+    assert developer_map[0]["machine_serial_hash"] is None
+    assert calls["count"] == 0
+
+
+def test_codex_augment_developer_map_uses_machine_serial_fallback(tmp_path: Path, monkeypatch):
+    home = tmp_path / "home"
+    codex_dir = home / ".codex"
+    codex_dir.mkdir(parents=True)
+
+    monkeypatch.setattr(codex_sessions, "find_codex_dirs", lambda home=None: [codex_dir])
+    monkeypatch.setattr(discover, "_git_identity", lambda cwd=None: ("Codex Dev", None))
+    monkeypatch.setattr(
+        "scrape_data.collectors.machine_identity.machine_serial_hash",
+        lambda path=None, allow_create=False: "serial-hash-xyz" if allow_create else None,
+    )
+
+    augmented = codex_sessions.augment_developer_map([], home=home)
+
+    assert augmented == [
+        {
+            "developer_key": "serial-hash-xyz",
+            "name": "Codex Dev",
+            "email": None,
+            "machine_serial_hash": "serial-hash-xyz",
+            "claude_dirs": [],
+            "codex_dirs": [str(codex_dir)],
+        }
+    ]
+
+
+def test_sqlite_upsert_developers_persists_machine_serial_hash(tmp_path: Path):
+    db_path = tmp_path / "central.db"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE session_metas (session_id TEXT PRIMARY KEY)")
+    conn.execute(
+        """
+        CREATE TABLE developers (
+            developer_key TEXT PRIMARY KEY,
+            name TEXT,
+            email TEXT,
+            machine_serial_hash TEXT,
+            claude_dirs TEXT,
+            pushed_at TEXT NOT NULL
+        )
+        """
+    )
+    conn.commit()
+    conn.close()
+
+    store = _SQLiteStore(db_path)
+    try:
+        store.upsert_developers(
+            [
+                {
+                    "developer_key": "serial-hash-xyz",
+                    "name": "Codex Dev",
+                    "email": None,
+                    "machine_serial_hash": "serial-hash-xyz",
+                    "claude_dirs": ["/home/dev/.claude"],
+                }
+            ]
+        )
+        row = store._fetchall(
+            "SELECT developer_key, machine_serial_hash FROM developers WHERE developer_key = ?",
+            ("serial-hash-xyz",),
+        )[0]
+    finally:
+        store.close()
+
+    assert row == ("serial-hash-xyz", "serial-hash-xyz")

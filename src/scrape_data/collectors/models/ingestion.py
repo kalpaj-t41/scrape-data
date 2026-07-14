@@ -8,6 +8,7 @@ class DeveloperIdentity:
     developer_key: str
     name: str | None
     email: str | None
+    machine_serial_hash: str | None = None
     claude_dirs: list[str] = field(default_factory=list)
     codex_dirs: list[str] = field(default_factory=list)
 
@@ -17,6 +18,7 @@ class DeveloperIdentity:
             developer_key=data["developer_key"],
             name=data.get("name"),
             email=data.get("email"),
+            machine_serial_hash=data.get("machine_serial_hash"),
             claude_dirs=list(data.get("claude_dirs") or []),
             codex_dirs=list(data.get("codex_dirs") or []),
         )
@@ -26,6 +28,7 @@ class DeveloperIdentity:
             "developer_key": self.developer_key,
             "name": self.name,
             "email": self.email,
+            "machine_serial_hash": self.machine_serial_hash,
             "claude_dirs": list(self.claude_dirs),
             "codex_dirs": list(self.codex_dirs),
         }

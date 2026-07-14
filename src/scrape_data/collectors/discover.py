@@ -3,9 +3,10 @@ Discover all .claude* directories on the machine and build a developer identity 
 
 Output schema:
   {
-    "developer_key": str,       # SHA-256(email) or SHA-256(hostname) — stable ID
+    "developer_key": str,       # SHA-256(email) or fallback identity hash — stable ID
     "name":          str | None,
     "email":         str | None,
+    "machine_serial_hash": str | None,
     "claude_dirs":   [str, ...] # Claude roots belonging to this developer
     "codex_dirs":    [str, ...] # Codex roots belonging to this developer
   }
@@ -18,6 +19,8 @@ import os
 import socket
 import subprocess
 from pathlib import Path
+
+from . import machine_identity as _machine_identity_module
 
 logger = logging.getLogger(__name__)
 
@@ -77,11 +80,29 @@ def _read_claude_json(path: Path) -> dict:
         return {}
 
 
-def _developer_key_from_dir(claude_dir: Path) -> tuple[str, str | None, str | None]:
+def _fallback_key(
+    *,
+    email: str | None,
+    fallback_token: str,
+    machine_serial_hash: str | None,
+) -> str:
+    if email:
+        return _sha256(email)
+    if machine_serial_hash:
+        return machine_serial_hash
+    return _sha256(fallback_token)
+
+
+def _developer_key_from_dir(
+    claude_dir: Path,
+    *,
+    machine_identity_path: Path | None = None,
+    allow_machine_identity_create: bool = True,
+) -> tuple[str, str | None, str | None, str | None]:
     """
     Derive developer_key for a given .claude* directory.
-    Priority: git config email → hostname fallback.
-    Returns (developer_key, name, email).
+    Priority: git config email → machine serial hash → hostname fallback.
+    Returns (developer_key, name, email, machine_serial_hash).
     """
     # Try git identity from within any project directory in this claude dir
     projects_dir = claude_dir / "projects"
@@ -98,11 +119,24 @@ def _developer_key_from_dir(claude_dir: Path) -> tuple[str, str | None, str | No
     if not email:
         name, email = _git_identity()
 
-    if email:
-        return _sha256(email), name, email
+    machine_serial_hash = None
+    if not email:
+        machine_serial_hash = _machine_identity_module.machine_serial_hash(
+            machine_identity_path,
+            allow_create=allow_machine_identity_create,
+        )
 
     hostname = socket.gethostname()
-    return _sha256(hostname + str(claude_dir)), name, None
+    return (
+        _fallback_key(
+            email=email,
+            fallback_token=hostname + str(claude_dir),
+            machine_serial_hash=machine_serial_hash,
+        ),
+        name,
+        email,
+        machine_serial_hash,
+    )
 
 
 def find_claude_dirs(home: Path | None = None) -> list[Path]:
@@ -126,7 +160,11 @@ def find_claude_dirs(home: Path | None = None) -> list[Path]:
     return sorted(dirs)
 
 
-def build_developer_map(home: Path | None = None) -> list[dict]:
+def build_developer_map(
+    home: Path | None = None,
+    *,
+    machine_identity_path: Path | None = None,
+) -> list[dict]:
     """
     Build a list of developer identity records, one per unique developer_key.
     Merges multiple .claude* dirs that belong to the same developer.
@@ -135,12 +173,17 @@ def build_developer_map(home: Path | None = None) -> list[dict]:
     grouped: dict[str, dict] = {}
 
     for d in claude_dirs:
-        key, name, email = _developer_key_from_dir(d)
+        key, name, email, machine_serial_hash = _developer_key_from_dir(
+            d,
+            machine_identity_path=machine_identity_path,
+            allow_machine_identity_create=True,
+        )
         if key not in grouped:
             grouped[key] = {
                 "developer_key": key,
                 "name": name,
                 "email": email,
+                "machine_serial_hash": machine_serial_hash,
                 "claude_dirs": [],
                 "codex_dirs": [],
             }
@@ -150,6 +193,8 @@ def build_developer_map(home: Path | None = None) -> list[dict]:
             grouped[key]["name"] = name
         if not grouped[key]["email"] and email:
             grouped[key]["email"] = email
+        if not grouped[key].get("machine_serial_hash") and machine_serial_hash:
+            grouped[key]["machine_serial_hash"] = machine_serial_hash
 
     return list(grouped.values())
 

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from scrape_data.collectors import discover
+from scrape_data.collectors import machine_identity
 
 logger = logging.getLogger(__name__)
 
@@ -502,22 +503,43 @@ def owning_codex_dir(path: Path, home: Path | None = None) -> Path | None:
     return None
 
 
-def _developer_key_for(codex_dir: Path) -> tuple[str, str | None, str | None]:
+def _developer_key_for(
+    codex_dir: Path,
+    *,
+    allow_machine_identity_create: bool = False,
+) -> tuple[str, str | None, str | None, str | None]:
     name, email = discover._git_identity()
     if email:
-        return discover._sha256(email), name, email
+        return discover._sha256(email), name, email, None
+
+    serial_hash = machine_identity.machine_serial_hash(
+        allow_create=allow_machine_identity_create,
+    )
+    if serial_hash:
+        return serial_hash, name, email, serial_hash
+
     import socket
 
-    return discover._sha256(socket.gethostname() + str(codex_dir)), name, None
+    return discover._sha256(socket.gethostname() + str(codex_dir)), name, None, None
 
 
 def augment_developer_map(developer_map: list[dict], home: Path | None = None) -> list[dict]:
     by_key = {dev["developer_key"]: dev for dev in developer_map}
     for codex_dir in find_codex_dirs(home):
-        key, name, email = _developer_key_for(codex_dir)
+        key, name, email, serial_hash = _developer_key_for(
+            codex_dir,
+            allow_machine_identity_create=True,
+        )
         dev = by_key.get(key)
         if dev is None:
-            dev = {"developer_key": key, "name": name, "email": email, "claude_dirs": [], "codex_dirs": []}
+            dev = {
+                "developer_key": key,
+                "name": name,
+                "email": email,
+                "machine_serial_hash": serial_hash,
+                "claude_dirs": [],
+                "codex_dirs": [],
+            }
             by_key[key] = dev
             developer_map.append(dev)
         codex_dirs = dev.setdefault("codex_dirs", [])
@@ -527,6 +549,8 @@ def augment_developer_map(developer_map: list[dict], home: Path | None = None) -
             dev["name"] = name
         if not dev.get("email") and email:
             dev["email"] = email
+        if not dev.get("machine_serial_hash") and serial_hash:
+            dev["machine_serial_hash"] = serial_hash
     return developer_map
 
 
@@ -556,7 +580,7 @@ def collect(
     seen_session_ids: set[str] = set()
 
     for codex_dir in sorted(find_codex_dirs(home), key=str):
-        key, _name, email = _developer_key_for(codex_dir)
+        key, _name, email, _serial_hash = _developer_key_for(codex_dir)
         if email and email.strip().lower() in email_to_key:
             key = email_to_key[email.strip().lower()]
 
@@ -600,7 +624,7 @@ def collect_one(
             if email:
                 email_to_key[email] = dev["developer_key"]
 
-    key, _name, email = _developer_key_for(codex_dir)
+    key, _name, email, _serial_hash = _developer_key_for(codex_dir)
     if email and email.strip().lower() in email_to_key:
         key = email_to_key[email.strip().lower()]
 
