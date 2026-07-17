@@ -16,7 +16,7 @@ def main() -> None:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     push_parser = subparsers.add_parser("push")
-    push_parser.add_argument("--central", default=None)
+    push_parser.add_argument("--ingest-url", default=None)
     push_parser.add_argument("--since", default="7d")
     push_parser.add_argument("--force", action="store_true")
     push_parser.add_argument("--dry-run", action="store_true")
@@ -39,11 +39,13 @@ def main() -> None:
     if args.command == "push":
         from scrape_data.push import parse_since, push as run_push
 
-        target = args.central or os.environ.get("POSTGRES_URL")
-        if not target:
-            raise SystemExit("provide --central <path/url> or set POSTGRES_URL env var")
+        if args.ingest_url:
+            os.environ["SCRAPE_DATA_INGEST_URL"] = args.ingest_url
+        target = os.environ.get("SCRAPE_DATA_INGEST_URL")
+        if not target and not args.dry_run:
+            raise SystemExit("provide --ingest-url <url> or set SCRAPE_DATA_INGEST_URL")
         run_push(
-            central_db=target,
+            central_db=None,
             since=parse_since(args.since),
             dry_run=args.dry_run,
             force=args.force,

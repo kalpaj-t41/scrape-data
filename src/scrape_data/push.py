@@ -11,8 +11,13 @@ import re
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from scrape_data.central_store import CentralStore
-from scrape_data.collectors import CollectorRegistry, CursorStateStore, discover
+from scrape_data.collectors import (
+    CollectorRegistry,
+    CursorStateStore,
+    IngestionApiClient,
+    OutboxStore,
+    discover,
+)
 from scrape_data.collectors.services import PushService
 from scrape_data.ecosystems.claude import ClaudeCollectorPipeline
 from scrape_data.ecosystems.claude.sources import (
@@ -36,6 +41,7 @@ CURSOR_STATE_ENV = "SCRAPE_DATA_CURSOR_STATE"
 DEFAULT_CODEX_CURSOR_STATE = Path.home() / ".claude-metrics" / "codex_push_cursor.json"
 CODEX_CURSOR_STATE_ENV = "SCRAPE_DATA_CODEX_CURSOR_STATE"
 MIN_GAP_ENV = "SCRAPE_DATA_MIN_PROMPT_GAP"
+INGEST_URL_ENV = "SCRAPE_DATA_INGEST_URL"
 
 
 def parse_since(s: str) -> datetime:
@@ -108,7 +114,7 @@ def build_registry(
 
 def push(
     *,
-    central_db,
+    central_db=None,
     since: datetime,
     dry_run: bool,
     force: bool,
@@ -117,9 +123,13 @@ def push(
     store_factory=None,
 ) -> dict | None:
     min_gap = parse_gap(os.environ.get(MIN_GAP_ENV, "1h"))
+    ingest_url = os.environ.get(INGEST_URL_ENV)
+    if not ingest_url and not dry_run:
+        raise RuntimeError("set SCRAPE_DATA_INGEST_URL before running scrape-data push")
     service = PushService(
         discover_module=discover,
-        store_factory=store_factory or CentralStore,
+        outbox_store=OutboxStore(),
+        ingestion_client=IngestionApiClient(base_url=ingest_url or "http://127.0.0.1"),
         registry=build_registry(
             claude_cursor_path=claude_cursor_path,
             codex_cursor_path=codex_cursor_path,

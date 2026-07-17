@@ -1,8 +1,8 @@
 # scrape_data
 
 Offline collector pipeline that reads raw `.claude*` / `.codex*` directory files produced by
-Claude Code and Codex CLI, and pushes structured session data to a central store (SQLite or
-PostgreSQL).
+Claude Code and Codex CLI, writes normalized payloads to a local outbox, and sends them to a
+remote ingestion API over HTTPS.
 
 Collection only — no metric computation. No Claude hooks or plugins required; reads files these
 tools already write.
@@ -12,16 +12,16 @@ tools already write.
 ## Architecture
 
 ```
-Per-machine                                  Central store
-────────────                                 ─────────────
+Per-machine                                  Remote ingest API                   Central store
+────────────                                 ─────────────────                   ─────────────
 src/scrape_data/
   collectors/          core registry, discover, state, services
   ecosystems/
     claude/sources/     sessions, session_index, session_meta,
                          agent_tasks, facets, app_state, plans, ...
     codex/sources/       sessions
-  push.py               composition root (PushService)      ──▶  central_store.py
-  cli.py                `scrape-data push|migrate|validate`       (SQLite or PostgreSQL)
+  push.py               composition root (PushService)      ──▶  HTTPS ingest server ──▶ Postgres
+  cli.py                `scrape-data push|migrate|validate`
 ```
 
 **Session source of truth = JSONL.** `session_index.py` reconstructs session records from
@@ -38,8 +38,7 @@ source .venv/bin/activate
 pip install -e .
 ```
 
-Python 3.11+ required. `psycopg2-binary` is only needed for PostgreSQL; SQLite works with no extra
-packages.
+Python 3.11+ required.
 
 Schema is managed by alembic, not by the app at runtime — run this once against a fresh database
 before pushing to it:
@@ -54,10 +53,11 @@ scrape-data migrate --database-url postgresql://user:pass@host:5432/db
 
 ## Usage
 
-**Push local data to the central store:**
+**Push local data to the ingestion API:**
 
 ```bash
-scrape-data push --central postgresql://user:pass@host:5432/db --since 7d
+export SCRAPE_DATA_INGEST_URL=https://ingest.example.com
+scrape-data push --since 7d
 ```
 
 Or via the onboarding scripts (bootstrap a venv, install, and run in one step):
@@ -67,15 +67,8 @@ Or via the onboarding scripts (bootstrap a venv, install, and run in one step):
 .\push.ps1 --since 7d         # Windows
 ```
 
-Both also read `POSTGRES_URL` from the environment:
-
-```bash
-export POSTGRES_URL=postgresql://user:pass@host:5432/db
-scrape-data push --since 7d
-```
-
-`--force` is a **scoped** refresh — deletes + reinserts only the session_ids in the current
-payload; other developers' rows are untouched.
+`--force` is forwarded to the ingestion API. Local cursor files are updated only after the API
+confirms success.
 
 ---
 
@@ -85,10 +78,10 @@ payload; other developers' rows are untouched.
 
 | Flag | Default | Description |
 |---|---|---|
-| `--central` | `POSTGRES_URL` env | SQLite path or PostgreSQL URL |
+| `--ingest-url` | `SCRAPE_DATA_INGEST_URL` env | HTTPS base URL of the remote ingestion API |
 | `--since` | `7d` | Collect sessions modified within this window |
 | `--force` | off | Re-push all data in scope (scoped delete + reinsert) |
-| `--dry-run` | off | Show what would be pushed without writing |
+| `--dry-run` | off | Show the normalized payload without creating outbox files or writing remotely |
 
 ### `scrape-data migrate`
 
@@ -105,7 +98,7 @@ scrape-data validate --since 30d      # restrict window
 scrape-data validate --from-store <db-url-or-path>  # also check store completeness
 ```
 
-Legacy direct script usage still works:
+Legacy validation script usage still works:
 
 ```bash
 python3 validate.py                  # local data only
@@ -129,6 +122,18 @@ feature.
 | `~/.claude*/.claude.json` | App state — startup count, background task flag |
 | `~/.claude*/plans/*.md` | Plan files — plan-mode fallback signal |
 | `~/.codex*/sessions/**/*.jsonl` | Codex CLI transcripts |
+
+---
+
+## Local outbox
+
+Before sending, `scrape-data push` writes each payload to a local outbox under
+`~/.claude-metrics/outbox/`.
+
+- `pending/` contains payloads not yet acknowledged by the server
+- `sent/` contains payloads already accepted by the server
+
+Pending payloads are retried on the next `scrape-data push` run before cursor state is advanced.
 
 ---
 

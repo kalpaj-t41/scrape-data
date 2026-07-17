@@ -5,8 +5,8 @@ from __future__ import annotations
 from alembic import op
 import sqlalchemy as sa
 
-revision = "0003_replace_machine_serial_hash_with_id"
-down_revision = "0002_add_machine_serial_hash_to_developers"
+revision = "0003_machine_serial_id"
+down_revision = "0002_machine_serial_hash"
 branch_labels = None
 depends_on = None
 

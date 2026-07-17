@@ -5,7 +5,6 @@ from datetime import datetime
 
 from scrape_data.collectors import CollectorAdapter, CollectorRegistry, CursorStateStore
 from scrape_data.collectors.models import CollectedPayload, DeveloperIdentity
-from scrape_data.collectors.repos import CentralStoreRepository
 from scrape_data.collectors.services.validation import ValidationService
 
 logger = logging.getLogger(__name__)
@@ -16,12 +15,14 @@ class PushService:
         self,
         *,
         discover_module,
-        store_factory,
+        outbox_store,
+        ingestion_client,
         registry: CollectorRegistry,
         validation_service: ValidationService | None = None,
     ) -> None:
         self.discover = discover_module
-        self.store_factory = store_factory
+        self.outbox_store = outbox_store
+        self.ingestion_client = ingestion_client
         self.registry = registry
         self.adapter = CollectorAdapter(registry)
         self.validation = validation_service or ValidationService()
@@ -35,9 +36,6 @@ class PushService:
         force: bool,
         min_gap_seconds: float,
     ) -> dict | None:
-        store = CentralStoreRepository(self.store_factory(central_db))
-        stats_before = store.stats()
-
         developers = [
             DeveloperIdentity.from_legacy(dev)
             for dev in self.discover.build_developer_map()
@@ -54,9 +52,6 @@ class PushService:
             for ecosystem, cursor_store in cursor_stores.items()
         }
 
-        if not dry_run:
-            store.upsert_developers(legacy_developers)
-
         selections = self.adapter.collect_all(
             developers=developers,
             since=since,
@@ -72,16 +67,27 @@ class PushService:
         self.validation.validate(payload)
         raw = payload.to_raw()
 
-        logger.info("[push] DB state before push:")
-        for key, value in stats_before.items():
-            if key != "backend":
-                logger.info("         %s %6s rows", f"{key:<20}", value)
-
         if dry_run:
-            store.close()
             return raw
 
-        inserted = store.push(raw, force=force)
+        current_envelope = self.outbox_store.build_envelope(
+            developers=legacy_developers,
+            payload=raw,
+            force=force,
+        )
+        self.outbox_store.save_pending(current_envelope)
+        inserted: dict[str, int] | None = None
+        for envelope in self.outbox_store.pending():
+            response = self.ingestion_client.send(envelope)
+            if not response.cursor_safe:
+                raise RuntimeError("ingestion API did not confirm cursor safety")
+            self.outbox_store.mark_sent(envelope)
+            if envelope.request_id == current_envelope.request_id:
+                inserted = response.inserted
+
+        if inserted is None:
+            raise RuntimeError("current payload was not confirmed by the ingestion API")
+
         for selection in selections:
             cursor_store = cursor_stores[selection.ecosystem]
             cursor_store.update_many(
@@ -94,5 +100,4 @@ class PushService:
         for key, value in inserted.items():
             logger.info("         %s %6s rows", f"{key:<20}", value)
 
-        store.close()
         return inserted
