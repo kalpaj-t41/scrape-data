@@ -70,6 +70,13 @@ class PushService:
         if dry_run:
             return raw
 
+        if not any(selection.cursor_state.selected_session_ids for selection in selections):
+            logger.info("[push] No sessions crossed min prompt gap; skipping ingestion API call")
+            return {
+                "skipped": True,
+                "reason": "min_prompt_gap",
+            }
+
         current_envelope = self.outbox_store.build_envelope(
             developers=legacy_developers,
             payload=raw,
