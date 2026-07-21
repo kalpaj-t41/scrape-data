@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import os
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from datetime import date, datetime
 
 from scrape_data.collectors.outbox import OutboxEnvelope
+
+_ALLOW_INSECURE_HTTP_ENV = "SCRAPE_DATA_ALLOW_INSECURE_HTTP"
 
 
 @dataclass(slots=True)
@@ -57,7 +60,12 @@ def _normalize_ingest_url(base_url: str) -> str:
         return trimmed
     if trimmed.startswith("http://127.0.0.1") or trimmed.startswith("http://localhost"):
         return trimmed
-    raise RuntimeError("SCRAPE_DATA_INGEST_URL must use https:// in non-local environments")
+    if trimmed.startswith("http://") and os.environ.get(_ALLOW_INSECURE_HTTP_ENV, "").strip().lower() in {"1", "true", "yes", "on"}:
+        return trimmed
+    raise RuntimeError(
+        "SCRAPE_DATA_INGEST_URL must use https:// in non-local environments unless "
+        "SCRAPE_DATA_ALLOW_INSECURE_HTTP is enabled"
+    )
 
 
 def _json_default(value):
