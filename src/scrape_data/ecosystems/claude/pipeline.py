@@ -57,19 +57,29 @@ class ClaudeCollectorPipeline:
     ) -> tuple[CollectedPayload, CursorState]:
         legacy_developers = [dev.to_legacy() for dev in developers]
         current_cursors = self.session_index.collect_latest_prompts(legacy_developers, since=since)
+        raw_session_metas = self.session_meta.collect(legacy_developers, since=since)
+        jsonl_sessions = self.session_index.collect(legacy_developers, since=since)
+
         selected_session_ids = select_sessions_for_push(
             current_cursors,
             stored_cursors,
             force=force,
             min_gap_seconds=min_gap_seconds,
         )
+        # New sessions must push immediately even if the prompt-cursor scan has not
+        # produced a latest prompt timestamp yet for this stop-hook run.
+        selected_session_ids.update(
+            meta["session_id"]
+            for meta in (*raw_session_metas, *jsonl_sessions)
+            if meta.get("session_id") and meta["session_id"] not in stored_cursors
+        )
 
         raw_session_metas = [
-            meta for meta in self.session_meta.collect(legacy_developers, since=since)
+            meta for meta in raw_session_metas
             if meta["session_id"] in selected_session_ids
         ]
         jsonl_sessions = [
-            meta for meta in self.session_index.collect(legacy_developers, since=since)
+            meta for meta in jsonl_sessions
             if meta["session_id"] in selected_session_ids
         ]
         union_metas = self.session_index.merge_jsonl_primary(jsonl_sessions, raw_session_metas)
@@ -115,4 +125,3 @@ class ClaudeCollectorPipeline:
             selected_session_ids=selected_session_ids,
         )
         return payload, cursor_state
-
