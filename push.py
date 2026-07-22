@@ -40,8 +40,8 @@ from scrape_data.push import (
     push as _push_impl,
 )
 
-_DEFAULT_CURSOR_STATE = Path.home() / ".claude-metrics" / "push_cursor.json"
-_DEFAULT_CODEX_CURSOR_STATE = Path.home() / ".claude-metrics" / "codex_push_cursor.json"
+_DEFAULT_CURSOR_STATE = Path.home() / ".claude-metrics-prod" / "push_cursor.json"
+_DEFAULT_CODEX_CURSOR_STATE = Path.home() / ".claude-metrics-prod" / "codex_push_cursor.json"
 
 
 def _cursor_state_path(source: str = "claude") -> Path:

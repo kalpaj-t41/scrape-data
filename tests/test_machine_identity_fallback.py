@@ -17,7 +17,7 @@ from scrape_data.ecosystems.codex.sources import sessions as codex_sessions  # n
 
 
 def test_machine_identity_cache_written_once(tmp_path: Path, monkeypatch):
-    cache_path = tmp_path / ".claude-metrics" / "machine_identity.json"
+    cache_path = tmp_path / ".claude-metrics-prod" / "machine_identity.json"
     calls = {"count": 0}
 
     def fake_capture():

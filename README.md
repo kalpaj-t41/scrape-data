@@ -128,7 +128,7 @@ feature.
 ## Local outbox
 
 Before sending, `scrape-data push` writes each payload to a local outbox under
-`~/.claude-metrics/outbox/`.
+`~/.claude-metrics-prod/outbox/`.
 
 - `pending/` contains payloads not yet acknowledged by the server
 - `sent/` contains payloads already accepted by the server

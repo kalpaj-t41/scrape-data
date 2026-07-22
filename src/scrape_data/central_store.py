@@ -49,14 +49,14 @@ def CentralStore(db_path=None):
     Factory — returns the right backend based on db_path type / value.
 
     db_path can be:
-      - None                   → SQLite at ~/.claude-metrics/central.db
+      - None                   → SQLite at ~/.claude-metrics-prod/central.db
       - pathlib.Path           → SQLite at that path
       - str starting postgres  → PostgreSQL
       - str starting file://   → SQLite
       - other str              → treat as SQLite file path
     """
     if db_path is None:
-        return _SQLiteStore(Path.home() / ".claude-metrics" / "central.db")
+        return _SQLiteStore(Path.home() / ".claude-metrics-prod" / "central.db")
 
     if isinstance(db_path, Path):
         return _SQLiteStore(db_path)
