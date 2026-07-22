@@ -80,6 +80,21 @@ def _read_claude_json(path: Path) -> dict:
         return {}
 
 
+def _claude_account_identity(home: Path | None = None) -> tuple[str | None, str | None]:
+    """Return (name, email) from the user-level ~/.claude.json account state file."""
+    base = home or Path.home()
+    data = _read_claude_json(base / ".claude.json")
+    account = data.get("oauthAccount")
+    if not isinstance(account, dict):
+        return None, None
+    name = account.get("displayName")
+    email = account.get("emailAddress")
+    return (
+        str(name).strip() or None if isinstance(name, str) else None,
+        str(email).strip() or None if isinstance(email, str) else None,
+    )
+
+
 def _fallback_key(
     *,
     email: str | None,
@@ -96,28 +111,16 @@ def _fallback_key(
 def _developer_key_from_dir(
     claude_dir: Path,
     *,
+    home: Path | None = None,
     machine_identity_path: Path | None = None,
     allow_machine_identity_create: bool = True,
 ) -> tuple[str, str | None, str | None, str | None]:
     """
     Derive developer_key for a given .claude* directory.
-    Priority: git config email → machine serial id → hostname fallback.
+    Priority: Claude account email → machine serial id → hostname fallback.
     Returns (developer_key, name, email, machine_serial_id).
     """
-    # Try git identity from within any project directory in this claude dir
-    projects_dir = claude_dir / "projects"
-    name = email = None
-    if projects_dir.exists():
-        for project_subdir in projects_dir.iterdir():
-            if project_subdir.is_dir():
-                candidate = _decode_project_path(project_subdir.name)
-                n, e = _git_identity(candidate if candidate and Path(candidate).exists() else None)
-                if e:
-                    name, email = n, e
-                    break
-
-    if not email:
-        name, email = _git_identity()
+    name, email = _claude_account_identity(home=home)
 
     machine_serial_id = _machine_identity_module.machine_serial_id(
         machine_identity_path,
@@ -174,6 +177,7 @@ def build_developer_map(
     for d in claude_dirs:
         key, name, email, machine_serial_id = _developer_key_from_dir(
             d,
+            home=home,
             machine_identity_path=machine_identity_path,
             allow_machine_identity_create=allow_machine_identity_create,
         )

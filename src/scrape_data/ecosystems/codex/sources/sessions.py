@@ -2,6 +2,7 @@
 Parse Codex session JSONL files into Codex-native normalized records.
 """
 
+import base64
 import json
 import logging
 import re
@@ -149,6 +150,41 @@ def _extract_git_meta(payload: dict) -> tuple[str | None, str | None]:
             return match.group(1), match.group(2)
 
     return None, None
+
+
+def _decode_jwt_payload(token: str) -> dict:
+    try:
+        parts = token.split(".")
+        if len(parts) < 2:
+            return {}
+        payload = parts[1]
+        payload += "=" * (-len(payload) % 4)
+        decoded = base64.urlsafe_b64decode(payload.encode("utf-8"))
+        data = json.loads(decoded.decode("utf-8"))
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def _codex_account_identity(codex_dir: Path) -> tuple[str | None, str | None]:
+    auth_path = codex_dir / "auth.json"
+    try:
+        data = json.loads(auth_path.read_text())
+    except Exception:
+        return None, None
+    tokens = data.get("tokens")
+    if not isinstance(tokens, dict):
+        return None, None
+    token = tokens.get("id_token") or tokens.get("idToken")
+    if not isinstance(token, str) or not token:
+        return None, None
+    payload = _decode_jwt_payload(token)
+    name = payload.get("name")
+    email = payload.get("email")
+    return (
+        str(name).strip() or None if isinstance(name, str) else None,
+        str(email).strip() or None if isinstance(email, str) else None,
+    )
 
 
 def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None:
@@ -506,9 +542,10 @@ def owning_codex_dir(path: Path, home: Path | None = None) -> Path | None:
 def _developer_key_for(
     codex_dir: Path,
     *,
+    home: Path | None = None,
     allow_machine_identity_create: bool = False,
 ) -> tuple[str, str | None, str | None, str | None]:
-    name, email = discover._git_identity()
+    name, email = _codex_account_identity(codex_dir)
     serial_id = machine_identity.machine_serial_id(
         allow_create=allow_machine_identity_create,
     )
@@ -528,6 +565,7 @@ def augment_developer_map(developer_map: list[dict], home: Path | None = None) -
     for codex_dir in find_codex_dirs(home):
         key, name, email, serial_id = _developer_key_for(
             codex_dir,
+            home=home,
             allow_machine_identity_create=False,
         )
         dev = by_key.get(key)
@@ -580,7 +618,7 @@ def collect(
     seen_session_ids: set[str] = set()
 
     for codex_dir in sorted(find_codex_dirs(home), key=str):
-        key, _name, email, _serial_id = _developer_key_for(codex_dir)
+        key, _name, email, _serial_id = _developer_key_for(codex_dir, home=home)
         if email and email.strip().lower() in email_to_key:
             key = email_to_key[email.strip().lower()]
 
@@ -624,7 +662,7 @@ def collect_one(
             if email:
                 email_to_key[email] = dev["developer_key"]
 
-    key, _name, email, _serial_id = _developer_key_for(codex_dir)
+    key, _name, email, _serial_id = _developer_key_for(codex_dir, home=home)
     if email and email.strip().lower() in email_to_key:
         key = email_to_key[email.strip().lower()]
 

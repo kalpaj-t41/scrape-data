@@ -45,7 +45,6 @@ def test_build_developer_map_uses_machine_serial_when_git_email_missing(tmp_path
     claude_dir = home / ".claude"
     (claude_dir / "projects").mkdir(parents=True)
 
-    monkeypatch.setattr(discover, "_git_identity", lambda cwd=None: ("Dev User", None))
     monkeypatch.setattr(
         "scrape_data.collectors.machine_identity.machine_serial_id",
         lambda path=None, allow_create=False: "SERIAL-123" if allow_create else None,
@@ -63,13 +62,40 @@ def test_build_developer_map_uses_machine_serial_when_git_email_missing(tmp_path
     assert developer_map[0]["email"] is None
 
 
-def test_build_developer_map_skips_machine_identity_when_git_email_exists(tmp_path: Path, monkeypatch):
+def test_build_developer_map_prefers_claude_account_identity(tmp_path: Path, monkeypatch):
+    home = tmp_path / "home"
+    claude_dir = home / ".claude"
+    (claude_dir / "projects").mkdir(parents=True)
+    (home / ".claude.json").write_text(json.dumps({
+        "oauthAccount": {
+            "displayName": "Claude Dev",
+            "emailAddress": "claude@example.com",
+        }
+    }))
+
+    monkeypatch.setattr(
+        "scrape_data.collectors.machine_identity.machine_serial_id",
+        lambda path=None, allow_create=False: "SERIAL-123" if allow_create else None,
+    )
+
+    developer_map = discover.build_developer_map(
+        home=home,
+        machine_identity_path=tmp_path / "mid.json",
+        allow_machine_identity_create=True,
+    )
+
+    assert len(developer_map) == 1
+    assert developer_map[0]["name"] == "Claude Dev"
+    assert developer_map[0]["email"] == "claude@example.com"
+    assert developer_map[0]["developer_key"] == discover._sha256("claude@example.com")
+    assert developer_map[0]["machine_serial_id"] == "SERIAL-123"
+
+
+def test_build_developer_map_uses_machine_serial_when_claude_account_missing(tmp_path: Path, monkeypatch):
     home = tmp_path / "home"
     claude_dir = home / ".claude"
     (claude_dir / "projects").mkdir(parents=True)
     calls = {"count": 0}
-
-    monkeypatch.setattr(discover, "_git_identity", lambda cwd=None: ("Dev User", "dev@example.com"))
 
     def fake_machine_serial_id(path=None, allow_create=False):
         calls["count"] += 1
@@ -87,7 +113,9 @@ def test_build_developer_map_skips_machine_identity_when_git_email_exists(tmp_pa
     )
 
     assert len(developer_map) == 1
-    assert developer_map[0]["developer_key"] == discover._sha256("dev@example.com")
+    assert developer_map[0]["developer_key"] == discover._machine_identity_module.serial_fallback_key("SERIAL-123")
+    assert developer_map[0]["name"] is None
+    assert developer_map[0]["email"] is None
     assert developer_map[0]["machine_serial_id"] == "SERIAL-123"
     assert calls["count"] == 1
 
@@ -97,8 +125,6 @@ def test_build_developer_map_does_not_create_machine_identity_by_default(tmp_pat
     claude_dir = home / ".claude"
     (claude_dir / "projects").mkdir(parents=True)
     calls = {"count": 0}
-
-    monkeypatch.setattr(discover, "_git_identity", lambda cwd=None: ("Dev User", None))
 
     def fake_machine_serial_id(path=None, allow_create=False):
         calls["count"] += 1
@@ -122,7 +148,6 @@ def test_codex_augment_developer_map_uses_machine_serial_fallback(tmp_path: Path
     codex_dir.mkdir(parents=True)
 
     monkeypatch.setattr(codex_sessions, "find_codex_dirs", lambda home=None: [codex_dir])
-    monkeypatch.setattr(discover, "_git_identity", lambda cwd=None: ("Codex Dev", None))
     monkeypatch.setattr(
         "scrape_data.collectors.machine_identity.machine_serial_id",
         lambda path=None, allow_create=False: "SERIAL-XYZ" if allow_create else None,
@@ -133,8 +158,42 @@ def test_codex_augment_developer_map_uses_machine_serial_fallback(tmp_path: Path
     assert augmented == [
         {
             "developer_key": codex_sessions.machine_identity.serial_fallback_key("SERIAL-XYZ"),
-            "name": "Codex Dev",
+            "name": None,
             "email": None,
+            "machine_serial_id": "SERIAL-XYZ",
+            "claude_dirs": [],
+            "codex_dirs": [str(codex_dir)],
+        }
+    ]
+
+
+def test_codex_augment_developer_map_prefers_codex_account_identity(tmp_path: Path, monkeypatch):
+    home = tmp_path / "home"
+    codex_dir = home / ".codex"
+    codex_dir.mkdir(parents=True)
+    auth_payload = {"email": "vedant.devam@think41.com", "name": "Vedant Devam Srivastava"}
+    auth_token = ".".join([
+        "header",
+        _urlsafe_b64(json.dumps(auth_payload).encode("utf-8")),
+        "sig",
+    ])
+    (codex_dir / "auth.json").write_text(json.dumps({
+        "tokens": {"id_token": auth_token}
+    }))
+
+    monkeypatch.setattr(codex_sessions, "find_codex_dirs", lambda home=None: [codex_dir])
+    monkeypatch.setattr(
+        "scrape_data.collectors.machine_identity.machine_serial_id",
+        lambda path=None, allow_create=False: "SERIAL-XYZ",
+    )
+
+    augmented = codex_sessions.augment_developer_map([], home=home)
+
+    assert augmented == [
+        {
+            "developer_key": discover._sha256("vedant.devam@think41.com"),
+            "name": "Vedant Devam Srivastava",
+            "email": "vedant.devam@think41.com",
             "machine_serial_id": "SERIAL-XYZ",
             "claude_dirs": [],
             "codex_dirs": [str(codex_dir)],
@@ -182,3 +241,9 @@ def test_sqlite_upsert_developers_persists_machine_serial_id(tmp_path: Path):
         store.close()
 
     assert row == ("serial-key-xyz", "SERIAL-XYZ")
+
+
+def _urlsafe_b64(data: bytes) -> str:
+    import base64
+
+    return base64.urlsafe_b64encode(data).decode("utf-8").rstrip("=")
