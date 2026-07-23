@@ -93,7 +93,7 @@ def _process_jsonl(path: Path, developer_key: str) -> dict:
     except Exception:
         return {}
 
-    session_id = path.stem
+    session_id: str | None = None
     ai_title: str | None = None
     agent_names_seen: list[str] = []
     agent_name_ts: dict[str, str] = {}  # name → timestamp from agent-name message
@@ -179,7 +179,7 @@ def _process_jsonl(path: Path, developer_key: str) -> dict:
         return {}
 
     return {
-        "session_id":       session_id,
+        "session_id":       session_id or path.stem,
         "developer_key":    developer_key,
         "ai_title":         ai_title,
         "agent_names":      agent_names_seen,
@@ -214,9 +214,6 @@ def collect(
                 if not project_dir.is_dir():
                     continue
                 for jsonl_file in project_dir.glob("*.jsonl"):
-                    session_id = jsonl_file.stem
-                    if session_id in processed_sessions:
-                        continue
                     if since:
                         mtime = datetime.fromtimestamp(
                             jsonl_file.stat().st_mtime, tz=timezone.utc
@@ -225,6 +222,9 @@ def collect(
                             continue
                     data = _process_jsonl(jsonl_file, key)
                     if data:
+                        session_id = data.get("session_id") or jsonl_file.stem
+                        if session_id in processed_sessions:
+                            continue
                         results[session_id] = data
 
     return results
