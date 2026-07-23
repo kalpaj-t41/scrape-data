@@ -25,7 +25,7 @@ both store backends (SQLite + PostgreSQL), push, and alembic-managed schema are 
   just the default one.
 - **No instrumentation required**: reads files these tools write natively.
 - **Incremental**: tracks last-processed timestamp / pushed session-ids per session
-  (`~/.claude-metrics-prod/push_cursor.json`, `codex_push_cursor.json`) to avoid re-parsing/re-pushing
+  (`~/.claude-metrics-prod-final/push_cursor.json`, `codex_push_cursor.json`) to avoid re-parsing/re-pushing
   unchanged sessions.
 - **Identity merging**: same developer may have work + personal accounts — merged by git email hash.
 - **Schema owned by alembic**: `alembic/versions/` is the only place schema is created or evolved;

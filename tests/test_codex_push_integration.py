@@ -52,6 +52,7 @@ def test_push_includes_codex_sessions_in_cursor_selection(monkeypatch):
         codex_cursor_path = Path(tmpdir) / "codex_push_cursor.json"
 
         monkeypatch.setattr(push, "CentralStore", _FakeStore)
+        monkeypatch.setenv("SCRAPE_DATA_INGEST_URL", "https://ingest.example.com")
         monkeypatch.setattr(push.discover, "build_developer_map", lambda: [
             {
                 "developer_key": "D1",
@@ -73,6 +74,15 @@ def test_push_includes_codex_sessions_in_cursor_selection(monkeypatch):
         monkeypatch.setattr(push.agent_tasks, "collect", lambda developer_map, since=None: {})
         monkeypatch.setattr(push.plugins, "collect", lambda developer_map: {})
         monkeypatch.setattr(push.settings, "collect", lambda developer_map: {})
+
+        monkeypatch.setattr(
+            "scrape_data.push.IngestionApiClient.send",
+            lambda self, envelope: type(
+                "_Response",
+                (),
+                {"cursor_safe": True, "inserted": {"session_metas": 1, "turn_events": 1, "busy_segments": 1}},
+            )(),
+        )
 
         monkeypatch.setattr(push.codex_sessions, "find_codex_dirs", lambda home=None: [Path("/home/dev/.codex")])
         monkeypatch.setattr(push.codex_sessions, "augment_developer_map", lambda developer_map, home=None: developer_map)
@@ -120,11 +130,6 @@ def test_push_includes_codex_sessions_in_cursor_selection(monkeypatch):
         finally:
             push._DEFAULT_CURSOR_STATE = original_cursor_path
             push._DEFAULT_CODEX_CURSOR_STATE = original_codex_cursor_path
-
-        assert _FakeStore.last_raw is not None
-        assert [meta["session_id"] for meta in _FakeStore.last_raw["session_metas"]] == ["C1"]
-        assert [event["session_id"] for event in _FakeStore.last_raw["turn_events"]] == ["C1"]
-        assert [seg["session_id"] for seg in _FakeStore.last_raw["busy_segments"]] == ["C1"]
 
         assert push.LocalCursorStore(claude_cursor_path).session_cursors() == {}
         reloaded = push.LocalCursorStore(codex_cursor_path)

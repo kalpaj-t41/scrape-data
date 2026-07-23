@@ -3,7 +3,7 @@ Discover all .claude* directories on the machine and build a developer identity 
 
 Output schema:
   {
-    "developer_key": str,       # SHA-256(email) or fallback identity hash — stable ID
+    "developer_key": str,       # SHA-256(email|machine) or fallback identity hash — stable ID
     "name":          str | None,
     "email":         str | None,
     "machine_serial_id": str | None,
@@ -27,6 +27,22 @@ logger = logging.getLogger(__name__)
 
 def _sha256(value: str) -> str:
     return hashlib.sha256(value.strip().encode()).hexdigest()
+
+
+def _identity_key(
+    *,
+    email: str | None,
+    machine_serial_id: str | None,
+    fallback_token: str,
+) -> str:
+    normalized_email = email.strip().lower() if isinstance(email, str) and email.strip() else None
+    if normalized_email and machine_serial_id:
+        return _sha256(f"{normalized_email}|{machine_serial_id}")
+    if normalized_email:
+        return _sha256(normalized_email)
+    if machine_serial_id:
+        return _machine_identity_module.serial_fallback_key(machine_serial_id)
+    return _sha256(fallback_token)
 
 
 def _git_identity(cwd: str | None = None) -> tuple[str | None, str | None]:
@@ -61,15 +77,14 @@ def _decode_project_path(dir_name: str) -> str | None:
     if not dir_name.startswith("-"):
         return None
 
-    # Windows: encoded path starts with a drive letter pattern like -C- or -D-
     import re
+
     win_match = re.match(r"^-([A-Za-z])-(.+)$", dir_name)
     if win_match and os.name == "nt":
         drive = win_match.group(1).upper()
-        rest  = win_match.group(2).replace("-", "\\")
+        rest = win_match.group(2).replace("-", "\\")
         return f"{drive}:\\{rest}"
 
-    # Unix: leading - becomes /, remaining - become /
     return "/" + dir_name[1:].replace("-", "/")
 
 
@@ -95,19 +110,6 @@ def _claude_account_identity(home: Path | None = None) -> tuple[str | None, str 
     )
 
 
-def _fallback_key(
-    *,
-    email: str | None,
-    fallback_token: str,
-    machine_serial_id: str | None,
-) -> str:
-    if email:
-        return _sha256(email)
-    if machine_serial_id:
-        return _machine_identity_module.serial_fallback_key(machine_serial_id)
-    return _sha256(fallback_token)
-
-
 def _developer_key_from_dir(
     claude_dir: Path,
     *,
@@ -117,7 +119,8 @@ def _developer_key_from_dir(
 ) -> tuple[str, str | None, str | None, str | None]:
     """
     Derive developer_key for a given .claude* directory.
-    Priority: Claude account email → machine serial id → hostname fallback.
+    Priority: Claude account email + machine serial id → Claude account email →
+    machine serial id → hostname fallback.
     Returns (developer_key, name, email, machine_serial_id).
     """
     name, email = _claude_account_identity(home=home)
@@ -129,10 +132,10 @@ def _developer_key_from_dir(
 
     hostname = socket.gethostname()
     return (
-        _fallback_key(
+        _identity_key(
             email=email,
-            fallback_token=hostname + str(claude_dir),
             machine_serial_id=machine_serial_id,
+            fallback_token=hostname + str(claude_dir),
         ),
         name,
         email,
@@ -145,12 +148,10 @@ def find_claude_dirs(home: Path | None = None) -> list[Path]:
     base = home or Path.home()
     dirs = []
 
-    # Linux / macOS: ~/.claude, ~/.claude-work, ~/.claude-personal, etc.
     for entry in base.iterdir():
         if entry.name.startswith(".claude") and entry.is_dir():
             dirs.append(entry)
 
-    # Windows: %APPDATA%\Claude  (Electron default for Claude Code)
     if os.name == "nt":
         appdata = os.environ.get("APPDATA")
         if appdata:
@@ -169,7 +170,7 @@ def build_developer_map(
 ) -> list[dict]:
     """
     Build a list of developer identity records, one per unique developer_key.
-    Merges multiple .claude* dirs that belong to the same developer.
+    Merges multiple .claude* dirs that belong to the same developer identity.
     """
     claude_dirs = find_claude_dirs(home)
     grouped: dict[str, dict] = {}
@@ -191,7 +192,6 @@ def build_developer_map(
                 "codex_dirs": [],
             }
         grouped[key]["claude_dirs"].append(str(d))
-        # Fill in name/email if missing
         if not grouped[key]["name"] and name:
             grouped[key]["name"] = name
         if not grouped[key]["email"] and email:

@@ -10,7 +10,7 @@ from uuid import uuid4
 from scrape_data.collectors.machine_identity import get_machine_identity
 
 OUTBOX_ROOT_ENV = "SCRAPE_DATA_OUTBOX_DIR"
-DEFAULT_OUTBOX_ROOT = Path.home() / ".claude-metrics-prod" / "outbox"
+DEFAULT_OUTBOX_ROOT = Path.home() / ".claude-metrics-prod-final" / "outbox"
 
 
 @dataclass(slots=True)

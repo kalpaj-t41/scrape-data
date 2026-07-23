@@ -549,15 +549,15 @@ def _developer_key_for(
     serial_id = machine_identity.machine_serial_id(
         allow_create=allow_machine_identity_create,
     )
-    if email:
-        return discover._sha256(email), name, email, serial_id
-
-    if serial_id:
-        return machine_identity.serial_fallback_key(serial_id), name, email, serial_id
 
     import socket
 
-    return discover._sha256(socket.gethostname() + str(codex_dir)), name, None, None
+    key = discover._identity_key(
+        email=email,
+        machine_serial_id=serial_id,
+        fallback_token=socket.gethostname() + str(codex_dir),
+    )
+    return key, name, email, serial_id
 
 
 def augment_developer_map(developer_map: list[dict], home: Path | None = None) -> list[dict]:
@@ -606,11 +606,6 @@ def collect(
     home: Path | None = None,
 ) -> dict:
     processed_sessions = processed_sessions or set()
-    email_to_key = {}
-    if developer_map:
-        for dev in developer_map:
-            if dev.get("email"):
-                email_to_key[dev["email"].strip().lower()] = dev["developer_key"]
 
     session_metas: list[dict] = []
     turn_events: list[dict] = []
@@ -618,9 +613,7 @@ def collect(
     seen_session_ids: set[str] = set()
 
     for codex_dir in sorted(find_codex_dirs(home), key=str):
-        key, _name, email, _serial_id = _developer_key_for(codex_dir, home=home)
-        if email and email.strip().lower() in email_to_key:
-            key = email_to_key[email.strip().lower()]
+        key, _name, _email, _serial_id = _developer_key_for(codex_dir, home=home)
 
         for jsonl_file in (codex_dir / "sessions").glob("**/*.jsonl"):
             if since and _too_old(jsonl_file, since):
@@ -655,16 +648,7 @@ def collect_one(
     if codex_dir is None:
         return {"session_metas": [], "turn_events": [], "busy_segments": []}
 
-    email_to_key = {}
-    if developer_map:
-        for dev in developer_map:
-            email = (dev.get("email") or "").strip().lower()
-            if email:
-                email_to_key[email] = dev["developer_key"]
-
-    key, _name, email, _serial_id = _developer_key_for(codex_dir, home=home)
-    if email and email.strip().lower() in email_to_key:
-        key = email_to_key[email.strip().lower()]
+    key, _name, _email, _serial_id = _developer_key_for(codex_dir, home=home)
 
     parsed = parse_session(session_path, key, str(codex_dir))
     if not parsed:

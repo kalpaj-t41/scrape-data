@@ -36,9 +36,9 @@ from scrape_data.ecosystems.codex.sources import sessions as codex_sessions
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_CURSOR_STATE = Path.home() / ".claude-metrics-prod" / "push_cursor.json"
+DEFAULT_CURSOR_STATE = Path.home() / ".claude-metrics-prod-final" / "push_cursor.json"
 CURSOR_STATE_ENV = "SCRAPE_DATA_CURSOR_STATE"
-DEFAULT_CODEX_CURSOR_STATE = Path.home() / ".claude-metrics-prod" / "codex_push_cursor.json"
+DEFAULT_CODEX_CURSOR_STATE = Path.home() / ".claude-metrics-prod-final" / "codex_push_cursor.json"
 CODEX_CURSOR_STATE_ENV = "SCRAPE_DATA_CODEX_CURSOR_STATE"
 MIN_GAP_ENV = "SCRAPE_DATA_MIN_PROMPT_GAP"
 INGEST_URL_ENV = "SCRAPE_DATA_INGEST_URL"

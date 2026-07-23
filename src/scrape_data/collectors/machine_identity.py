@@ -10,7 +10,7 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
-DEFAULT_MACHINE_IDENTITY_PATH = Path.home() / ".claude-metrics-prod" / "machine_identity.json"
+DEFAULT_MACHINE_IDENTITY_PATH = Path.home() / ".claude-metrics-prod-final" / "machine_identity.json"
 _INVALID_SERIALS = {
     "",
     "default string",

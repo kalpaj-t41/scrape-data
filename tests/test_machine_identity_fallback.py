@@ -17,7 +17,7 @@ from scrape_data.ecosystems.codex.sources import sessions as codex_sessions  # n
 
 
 def test_machine_identity_cache_written_once(tmp_path: Path, monkeypatch):
-    cache_path = tmp_path / ".claude-metrics-prod" / "machine_identity.json"
+    cache_path = tmp_path / ".claude-metrics-prod-final" / "machine_identity.json"
     calls = {"count": 0}
 
     def fake_capture():
@@ -62,7 +62,7 @@ def test_build_developer_map_uses_machine_serial_when_git_email_missing(tmp_path
     assert developer_map[0]["email"] is None
 
 
-def test_build_developer_map_prefers_claude_account_identity(tmp_path: Path, monkeypatch):
+def test_build_developer_map_uses_email_and_machine_identity_when_both_exist(tmp_path: Path, monkeypatch):
     home = tmp_path / "home"
     claude_dir = home / ".claude"
     (claude_dir / "projects").mkdir(parents=True)
@@ -87,8 +87,51 @@ def test_build_developer_map_prefers_claude_account_identity(tmp_path: Path, mon
     assert len(developer_map) == 1
     assert developer_map[0]["name"] == "Claude Dev"
     assert developer_map[0]["email"] == "claude@example.com"
-    assert developer_map[0]["developer_key"] == discover._sha256("claude@example.com")
+    assert developer_map[0]["developer_key"] == discover._identity_key(
+        email="claude@example.com",
+        machine_serial_id="SERIAL-123",
+        fallback_token="ignored",
+    )
     assert developer_map[0]["machine_serial_id"] == "SERIAL-123"
+
+
+def test_build_developer_map_falls_back_to_email_when_machine_identity_missing(tmp_path: Path, monkeypatch):
+    home = tmp_path / "home"
+    claude_dir = home / ".claude"
+    (claude_dir / "projects").mkdir(parents=True)
+    (home / ".claude.json").write_text(json.dumps({
+        "oauthAccount": {
+            "displayName": "Claude Dev",
+            "emailAddress": "claude@example.com",
+        }
+    }))
+
+    monkeypatch.setattr(
+        "scrape_data.collectors.machine_identity.machine_serial_id",
+        lambda path=None, allow_create=False: None,
+    )
+
+    developer_map = discover.build_developer_map(
+        home=home,
+        machine_identity_path=tmp_path / "mid.json",
+        allow_machine_identity_create=True,
+    )
+
+    assert len(developer_map) == 1
+    assert developer_map[0]["developer_key"] == discover._sha256("claude@example.com")
+    assert developer_map[0]["machine_serial_id"] is None
+
+
+def test_identity_key_splits_same_email_across_different_machine_ids():
+    assert discover._identity_key(
+        email="claude@example.com",
+        machine_serial_id="SERIAL-123",
+        fallback_token="ignored",
+    ) != discover._identity_key(
+        email="claude@example.com",
+        machine_serial_id="SERIAL-456",
+        fallback_token="ignored",
+    )
 
 
 def test_build_developer_map_uses_machine_serial_when_claude_account_missing(tmp_path: Path, monkeypatch):
@@ -150,7 +193,7 @@ def test_codex_augment_developer_map_uses_machine_serial_fallback(tmp_path: Path
     monkeypatch.setattr(codex_sessions, "find_codex_dirs", lambda home=None: [codex_dir])
     monkeypatch.setattr(
         "scrape_data.collectors.machine_identity.machine_serial_id",
-        lambda path=None, allow_create=False: "SERIAL-XYZ" if allow_create else None,
+        lambda path=None, allow_create=False: "SERIAL-XYZ",
     )
 
     augmented = codex_sessions.augment_developer_map([], home=home)
@@ -167,7 +210,7 @@ def test_codex_augment_developer_map_uses_machine_serial_fallback(tmp_path: Path
     ]
 
 
-def test_codex_augment_developer_map_prefers_codex_account_identity(tmp_path: Path, monkeypatch):
+def test_codex_augment_developer_map_uses_email_and_machine_identity_when_both_exist(tmp_path: Path, monkeypatch):
     home = tmp_path / "home"
     codex_dir = home / ".codex"
     codex_dir.mkdir(parents=True)
@@ -191,7 +234,11 @@ def test_codex_augment_developer_map_prefers_codex_account_identity(tmp_path: Pa
 
     assert augmented == [
         {
-            "developer_key": discover._sha256("vedant.devam@think41.com"),
+            "developer_key": discover._identity_key(
+                email="vedant.devam@think41.com",
+                machine_serial_id="SERIAL-XYZ",
+                fallback_token="ignored",
+            ),
             "name": "Vedant Devam Srivastava",
             "email": "vedant.devam@think41.com",
             "machine_serial_id": "SERIAL-XYZ",
@@ -247,3 +294,48 @@ def _urlsafe_b64(data: bytes) -> str:
     import base64
 
     return base64.urlsafe_b64encode(data).decode("utf-8").rstrip("=")
+
+
+def test_codex_collect_one_keeps_machine_scoped_key_even_when_developer_map_has_same_email(tmp_path: Path, monkeypatch):
+    home = tmp_path / "home"
+    codex_dir = home / ".codex"
+    session_path = codex_dir / "sessions" / "2026" / "07" / "23" / "session.jsonl"
+    session_path.parent.mkdir(parents=True)
+    auth_payload = {"email": "shared@example.com", "name": "Shared User"}
+    auth_token = ".".join([
+        "header",
+        _urlsafe_b64(json.dumps(auth_payload).encode("utf-8")),
+        "sig",
+    ])
+    (codex_dir / "auth.json").write_text(json.dumps({"tokens": {"id_token": auth_token}}))
+    session_path.write_text(json.dumps({
+        "timestamp": "2026-07-23T10:00:00Z",
+        "type": "session_meta",
+        "payload": {"id": "S1", "timestamp": "2026-07-23T10:00:00Z", "cwd": "/tmp/project"},
+    }) + "\n")
+
+    monkeypatch.setattr(
+        "scrape_data.collectors.machine_identity.machine_serial_id",
+        lambda path=None, allow_create=False: "SERIAL-XYZ",
+    )
+
+    raw = codex_sessions.collect_one(
+        session_path,
+        developer_map=[
+            {
+                "developer_key": "legacy-email-key",
+                "name": "Shared User",
+                "email": "shared@example.com",
+                "machine_serial_id": "SERIAL-OLD",
+                "claude_dirs": [],
+                "codex_dirs": [],
+            }
+        ],
+        home=home,
+    )
+
+    assert raw["session_metas"][0]["developer_key"] == discover._identity_key(
+        email="shared@example.com",
+        machine_serial_id="SERIAL-XYZ",
+        fallback_token="ignored",
+    )
