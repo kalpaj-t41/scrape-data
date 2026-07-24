@@ -57,7 +57,9 @@ class _FakePipeline:
     ecosystem = "claude"
 
     def cursor_path(self):
-        return None
+        from pathlib import Path
+
+        return Path("/tmp/fake-cursor.json")
 
     def has_data(self) -> bool:
         return True

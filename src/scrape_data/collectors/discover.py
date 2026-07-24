@@ -166,7 +166,7 @@ def build_developer_map(
     home: Path | None = None,
     *,
     machine_identity_path: Path | None = None,
-    allow_machine_identity_create: bool = False,
+    allow_machine_identity_create: bool = True,
 ) -> list[dict]:
     """
     Build a list of developer identity records, one per unique developer_key.

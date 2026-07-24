@@ -163,7 +163,7 @@ def test_build_developer_map_uses_machine_serial_when_claude_account_missing(tmp
     assert calls["count"] == 1
 
 
-def test_build_developer_map_does_not_create_machine_identity_by_default(tmp_path: Path, monkeypatch):
+def test_build_developer_map_creates_machine_identity_by_default(tmp_path: Path, monkeypatch):
     home = tmp_path / "home"
     claude_dir = home / ".claude"
     (claude_dir / "projects").mkdir(parents=True)
@@ -171,7 +171,8 @@ def test_build_developer_map_does_not_create_machine_identity_by_default(tmp_pat
 
     def fake_machine_serial_id(path=None, allow_create=False):
         calls["count"] += 1
-        return None
+        assert allow_create is True
+        return "SERIAL-123"
 
     monkeypatch.setattr(
         "scrape_data.collectors.machine_identity.machine_serial_id",
@@ -181,7 +182,8 @@ def test_build_developer_map_does_not_create_machine_identity_by_default(tmp_pat
     developer_map = discover.build_developer_map(home=home, machine_identity_path=tmp_path / "mid.json")
 
     assert len(developer_map) == 1
-    assert developer_map[0]["machine_serial_id"] is None
+    assert developer_map[0]["machine_serial_id"] == "SERIAL-123"
+    assert developer_map[0]["developer_key"] == discover._machine_identity_module.serial_fallback_key("SERIAL-123")
     assert calls["count"] == 1
 
 
@@ -246,6 +248,55 @@ def test_codex_augment_developer_map_uses_email_and_machine_identity_when_both_e
             "codex_dirs": [str(codex_dir)],
         }
     ]
+
+
+def test_codex_collect_creates_machine_identity_before_developer_key(tmp_path: Path, monkeypatch):
+    home = tmp_path / "home"
+    codex_dir = home / ".codex"
+    session_dir = codex_dir / "sessions" / "2026" / "07" / "24"
+    session_dir.mkdir(parents=True)
+    session_path = session_dir / "session.jsonl"
+    session_path.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "timestamp": "2026-07-24T09:00:00Z",
+                        "type": "session_meta",
+                        "payload": {"id": "session-1", "cwd": "/tmp/project"},
+                    }
+                ),
+                json.dumps(
+                    {
+                        "timestamp": "2026-07-24T09:01:00Z",
+                        "type": "event_msg",
+                        "payload": {"type": "user_message", "message": "hello"},
+                    }
+                ),
+            ]
+        )
+    )
+    auth_payload = {"email": "vishnu@think41.com", "name": "Vishnu"}
+    auth_token = ".".join([
+        "header",
+        _urlsafe_b64(json.dumps(auth_payload).encode("utf-8")),
+        "sig",
+    ])
+    (codex_dir / "auth.json").write_text(json.dumps({"tokens": {"id_token": auth_token}}))
+
+    monkeypatch.setattr(codex_sessions, "find_codex_dirs", lambda home=None: [codex_dir])
+    monkeypatch.setattr(
+        "scrape_data.collectors.machine_identity.machine_serial_id",
+        lambda path=None, allow_create=False: "SERIAL-XYZ" if allow_create else None,
+    )
+
+    raw = codex_sessions.collect(home=home)
+
+    assert raw["session_metas"][0]["developer_key"] == discover._identity_key(
+        email="vishnu@think41.com",
+        machine_serial_id="SERIAL-XYZ",
+        fallback_token="ignored",
+    )
 
 
 def test_sqlite_upsert_developers_persists_machine_serial_id(tmp_path: Path):

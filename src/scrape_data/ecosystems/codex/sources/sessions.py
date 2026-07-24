@@ -543,7 +543,7 @@ def _developer_key_for(
     codex_dir: Path,
     *,
     home: Path | None = None,
-    allow_machine_identity_create: bool = False,
+    allow_machine_identity_create: bool = True,
 ) -> tuple[str, str | None, str | None, str | None]:
     name, email = _codex_account_identity(codex_dir)
     serial_id = machine_identity.machine_serial_id(
@@ -566,7 +566,7 @@ def augment_developer_map(developer_map: list[dict], home: Path | None = None) -
         key, name, email, serial_id = _developer_key_for(
             codex_dir,
             home=home,
-            allow_machine_identity_create=False,
+            allow_machine_identity_create=True,
         )
         dev = by_key.get(key)
         if dev is None:
