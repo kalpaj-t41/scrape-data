@@ -52,6 +52,8 @@ def test_push_includes_codex_sessions_in_cursor_selection(monkeypatch):
         codex_cursor_path = Path(tmpdir) / "codex_push_cursor.json"
 
         monkeypatch.setattr(push, "CentralStore", _FakeStore)
+        monkeypatch.setenv("SCRAPE_DATA_INGEST_URL", "https://ingest.example.com")
+        monkeypatch.setenv("SCRAPE_DATA_OUTBOX_DIR", str(Path(tmpdir) / "outbox"))
         monkeypatch.setattr(push.discover, "build_developer_map", lambda: [
             {
                 "developer_key": "D1",
@@ -71,11 +73,32 @@ def test_push_includes_codex_sessions_in_cursor_selection(monkeypatch):
         monkeypatch.setattr(push.app_state, "collect", lambda developer_map: {})
         monkeypatch.setattr(push.plans, "collect", lambda developer_map: {})
         monkeypatch.setattr(push.agent_tasks, "collect", lambda developer_map, since=None: {})
+        monkeypatch.setattr(push.codex_agent_tasks, "collect", lambda developer_map, since=None: {})
         monkeypatch.setattr(push.plugins, "collect", lambda developer_map: {})
         monkeypatch.setattr(push.settings, "collect", lambda developer_map: {})
 
         monkeypatch.setattr(push.codex_sessions, "find_codex_dirs", lambda home=None: [Path("/home/dev/.codex")])
         monkeypatch.setattr(push.codex_sessions, "augment_developer_map", lambda developer_map, home=None: developer_map)
+
+        def _send_ingestion(self, envelope):
+            _FakeStore.last_raw = envelope.body["payload"]
+            return type(
+                "_Response",
+                (),
+                {
+                    "cursor_safe": True,
+                    "inserted": {
+                        "session_metas": 1,
+                        "turn_events": 1,
+                        "busy_segments": 1,
+                    },
+                },
+            )()
+
+        monkeypatch.setattr(
+            "scrape_data.push.IngestionApiClient.send",
+            _send_ingestion,
+        )
         monkeypatch.setattr(
             push.codex_sessions,
             "collect",

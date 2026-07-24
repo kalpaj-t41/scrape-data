@@ -287,3 +287,65 @@ def test_codex_collect_builds_single_turn_from_event_msg_when_response_items_mir
     assert turn["prompt_text"] == "hello"
     assert turn["assistant_ts"] == "2026-07-03T09:00:03+00:00"
     assert turn["agent_ms"] == 2000.0
+
+
+def test_codex_collect_captures_subagent_session_metadata(tmp_path: Path):
+    home = tmp_path / "home"
+    session_path = _write_codex_session(
+        home,
+        ".codex/sessions/2026/07/03/subagent.jsonl",
+        [
+            {
+                "timestamp": "2026-07-03T10:00:00Z",
+                "type": "session_meta",
+                "payload": {
+                    "id": "SUB1",
+                    "timestamp": "2026-07-03T10:00:00Z",
+                    "thread_source": "subagent",
+                    "parent_thread_id": "PARENT1",
+                    "agent_nickname": "worker",
+                    "source": {
+                        "subagent": {
+                            "thread_spawn": {
+                                "agent_role": "implementer",
+                                "agent_depth": 1,
+                            }
+                        }
+                    },
+                },
+            },
+            {
+                "timestamp": "2026-07-03T10:00:01Z",
+                "type": "event_msg",
+                "payload": {"type": "task_started", "turn_id": "T1"},
+            },
+            {
+                "timestamp": "2026-07-03T10:00:02Z",
+                "type": "event_msg",
+                "payload": {"type": "user_message", "message": "work"},
+            },
+            {
+                "timestamp": "2026-07-03T10:00:05Z",
+                "type": "event_msg",
+                "payload": {"type": "agent_message", "message": "done", "phase": "final_answer"},
+            },
+            {
+                "timestamp": "2026-07-03T10:00:06Z",
+                "type": "event_msg",
+                "payload": {"type": "task_complete", "turn_id": "T1"},
+            },
+        ],
+    )
+
+    raw = codex_sessions.collect_one(session_path, developer_map=[], home=home)
+    meta = raw["session_metas"][0]
+
+    assert meta["session_id"] == "SUB1"
+    assert meta["thread_source"] == "subagent"
+    assert meta["is_subagent"] is True
+    assert meta["parent_thread_id"] == "PARENT1"
+    assert meta["agent_nickname"] == "worker"
+    assert meta["agent_role"] == "implementer"
+    assert meta["agent_depth"] == 1
+    assert raw["turn_events"][0]["is_sidechain"] is True
+    assert raw["busy_segments"][0]["is_sidechain"] is True

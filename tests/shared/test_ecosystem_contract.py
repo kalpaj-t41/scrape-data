@@ -23,6 +23,7 @@ from scrape_data.ecosystems.claude.sources import (  # noqa: E402
     settings,
 )
 from scrape_data.ecosystems.codex import CodexCollectorPipeline  # noqa: E402
+from scrape_data.ecosystems.codex.sources import agent_tasks as codex_agent_tasks  # noqa: E402
 from scrape_data.ecosystems.codex.sources import sessions as codex_sessions  # noqa: E402
 
 
@@ -45,6 +46,7 @@ def test_registry_holds_claude_and_codex_contracts():
     registry.register(
         CodexCollectorPipeline(
             codex_sessions_module=codex_sessions,
+            codex_agent_tasks_module=codex_agent_tasks,
             cursor_path=Path("/tmp/codex-cursor.json"),
         )
     )
