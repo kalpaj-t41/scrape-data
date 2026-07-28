@@ -479,6 +479,7 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
     session_meta = {
         "session_id": session_id,
         "developer_key": developer_key,
+        "claude_dir": codex_dir,
         "codex_dir": codex_dir,
         "approval_policy": cur_approval,
         "collaboration_mode": cur_collab,
@@ -609,6 +610,9 @@ def augment_developer_map(developer_map: list[dict], home: Path | None = None) -
         codex_dirs = dev.setdefault("codex_dirs", [])
         if str(codex_dir) not in codex_dirs:
             codex_dirs.append(str(codex_dir))
+        claude_dirs = dev.setdefault("claude_dirs", [])
+        if str(codex_dir) not in claude_dirs:
+            claude_dirs.append(str(codex_dir))
         if not dev.get("name") and name:
             dev["name"] = name
         if not dev.get("email") and email:
