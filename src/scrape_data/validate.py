@@ -299,7 +299,12 @@ def run_validation(*, since: datetime | None, from_store: str | None) -> int:
         sessions_with_agents_locally = {sid for sid, data in raw_at.items() if data.get("agent_names")}
         if sessions_with_agents_locally:
             placeholders = ",".join([placeholder] * len(sessions_with_agents_locally))
-            empty_names = int(store._fetchall(f"SELECT COUNT(*) FROM {schema_prefix}session_metas WHERE session_id IN ({placeholders}) AND (agent_names IS NULL OR agent_names = '[]')", tuple(sessions_with_agents_locally))[0][0])
+            empty_agent_names_predicate = (
+                "agent_names IS NULL OR json_array_length(agent_names) = 0"
+                if is_pg
+                else "agent_names IS NULL OR agent_names = '[]'"
+            )
+            empty_names = int(store._fetchall(f"SELECT COUNT(*) FROM {schema_prefix}session_metas WHERE session_id IN ({placeholders}) AND ({empty_agent_names_predicate})", tuple(sessions_with_agents_locally))[0][0])
             check("session_metas.agent_names back-populated in DB", empty_names, 0, unit=f"  [{len(sessions_with_agents_locally)} sessions with agents]")
 
         db_stats = store.stats()
