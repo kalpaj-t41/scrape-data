@@ -2,7 +2,6 @@
 Parse agent-name, queue-operation, and ai-title messages from session JSONL files.
 
 Provides per-session:
-  - ai_title       : AI-generated session title (last seen value)
   - agent_names    : unique agent names seen (from agent-name messages)
   - tasks          : list of agent task records (from queue-operation enqueue messages)
   - background_tasks : list of agent-less enqueues (background/web tasks with no agent_name)
@@ -86,7 +85,7 @@ def _parse_queue_content(content: str) -> dict:
 def _process_jsonl(path: Path, developer_key: str) -> dict:
     """
     Parse one session JSONL.
-    Returns {session_id, developer_key, ai_title, agent_names, tasks} or {}.
+    Returns {session_id, developer_key, agent_names, tasks} or {}.
     """
     try:
         lines = path.read_text(errors="replace").splitlines()
@@ -94,7 +93,6 @@ def _process_jsonl(path: Path, developer_key: str) -> dict:
         return {}
 
     session_id: str | None = None
-    ai_title: str | None = None
     agent_names_seen: list[str] = []
     agent_name_ts: dict[str, str] = {}  # name → timestamp from agent-name message
     session_start_ts: str | None = None
@@ -117,12 +115,7 @@ def _process_jsonl(path: Path, developer_key: str) -> dict:
         if ts_msg and not session_start_ts:
             session_start_ts = ts_msg
 
-        if mtype == "ai-title":
-            title = msg.get("aiTitle", "").strip()
-            if title:
-                ai_title = title  # keep latest
-
-        elif mtype == "agent-name":
+        if mtype == "agent-name":
             name = msg.get("agentName", "").strip()
             if name and name not in agent_names_seen:
                 agent_names_seen.append(name)
@@ -175,13 +168,12 @@ def _process_jsonl(path: Path, developer_key: str) -> dict:
                 "week":             _week_label(ts_dt) if ts_dt else None,
             })
 
-    if not ai_title and not agent_names_seen and not tasks and not background_tasks:
+    if not agent_names_seen and not tasks and not background_tasks:
         return {}
 
     return {
         "session_id":       session_id or path.stem,
         "developer_key":    developer_key,
-        "ai_title":         ai_title,
         "agent_names":      agent_names_seen,
         "tasks":            tasks,
         "background_tasks": background_tasks,
@@ -197,7 +189,7 @@ def collect(
     Parse JSONL files for agent metadata across all claude dirs.
 
     processed_sessions: session_ids already stored — skip for incremental push.
-    Returns {session_id: {session_id, developer_key, ai_title, agent_names, tasks}}.
+    Returns {session_id: {session_id, developer_key, agent_names, tasks}}.
     """
     processed_sessions = processed_sessions or set()
     results: dict[str, dict] = {}
