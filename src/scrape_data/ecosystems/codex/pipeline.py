@@ -13,8 +13,15 @@ from scrape_data.collectors.models import CollectedPayload, CursorState, Develop
 class CodexCollectorPipeline:
     ecosystem = "codex"
 
-    def __init__(self, *, codex_sessions_module, cursor_path: Path) -> None:
+    def __init__(
+        self,
+        *,
+        codex_sessions_module,
+        codex_agent_tasks_module,
+        cursor_path: Path,
+    ) -> None:
         self.codex_sessions = codex_sessions_module
+        self.codex_agent_tasks = codex_agent_tasks_module
         self._cursor_path = cursor_path
 
     def cursor_path(self) -> Path:
@@ -38,6 +45,7 @@ class CodexCollectorPipeline:
     ) -> tuple[CollectedPayload, CursorState]:
         legacy_developers = [dev.to_legacy() for dev in developers]
         raw = self.codex_sessions.collect(legacy_developers, since=since)
+        raw_agent_tasks = self.codex_agent_tasks.collect(legacy_developers, since=since)
         current_cursors = {
             meta["session_id"]: meta.get("last_prompt_ts")
             for meta in raw["session_metas"]
@@ -67,6 +75,10 @@ class CodexCollectorPipeline:
                 seg for seg in raw["busy_segments"]
                 if seg["session_id"] in selected_session_ids
             ],
+            agent_tasks={
+                sid: data for sid, data in raw_agent_tasks.items()
+                if sid in selected_session_ids
+            },
         )
         cursor_state = CursorState(
             ecosystem=self.ecosystem,

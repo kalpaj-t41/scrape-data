@@ -30,6 +30,7 @@ from scrape_data.ecosystems.claude.sources import (  # noqa: F401
     sessions,
     settings,
 )
+from scrape_data.ecosystems.codex.sources import agent_tasks as codex_agent_tasks  # noqa: F401
 from scrape_data.ecosystems.codex.sources import sessions as codex_sessions  # noqa: F401
 from scrape_data.push import (
     CODEX_CURSOR_STATE_ENV as _CODEX_CURSOR_STATE_ENV,

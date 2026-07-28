@@ -32,6 +32,7 @@ from scrape_data.ecosystems.claude.sources import (
     settings,
 )
 from scrape_data.ecosystems.codex import CodexCollectorPipeline
+from scrape_data.ecosystems.codex.sources import agent_tasks as codex_agent_tasks
 from scrape_data.ecosystems.codex.sources import sessions as codex_sessions
 
 logger = logging.getLogger(__name__)
@@ -106,6 +107,7 @@ def build_registry(
     registry.register(
         CodexCollectorPipeline(
             codex_sessions_module=codex_sessions,
+            codex_agent_tasks_module=codex_agent_tasks,
             cursor_path=codex_cursor_path or cursor_state_path("codex"),
         )
     )

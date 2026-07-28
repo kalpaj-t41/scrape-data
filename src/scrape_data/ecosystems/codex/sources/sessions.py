@@ -199,6 +199,12 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
     git_project: str | None = None
     start_dt: datetime | None = None
     last_prompt_dt: datetime | None = None
+    thread_source: str | None = None
+    parent_thread_id: str | None = None
+    agent_nickname: str | None = None
+    agent_role: str | None = None
+    agent_depth: int | None = None
+    is_subagent = False
 
     user_msgs = 0
     assistant_msgs = 0
@@ -253,7 +259,7 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                 "user_ts": user_dt.isoformat() if user_dt else None,
                 "assistant_ts": assistant_dt.isoformat() if assistant_dt else None,
                 "agent_ms": agent_ms,
-                "is_sidechain": False,
+                "is_sidechain": is_subagent,
                 "approval_policy": pending_user["approval_policy"],
                 "collaboration_mode": pending_user["collaboration_mode"],
                 "tool_uses": pending_user["tool_uses"],
@@ -270,7 +276,7 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                     "developer_key": developer_key,
                     "start_ts": seg_start.isoformat(),
                     "end_ts": seg_end.isoformat(),
-                    "is_sidechain": False,
+                    "is_sidechain": is_subagent,
                 }
             )
         pending_user = None
@@ -297,6 +303,22 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
             git_org = payload_org or git_org
             git_project = payload_project or git_project
             start_dt = _parse_iso(payload.get("timestamp")) or start_dt
+            thread_source = payload.get("thread_source") or thread_source
+            parent_thread_id = payload.get("parent_thread_id") or parent_thread_id
+            agent_nickname = payload.get("agent_nickname") or agent_nickname
+            source_meta = payload.get("source") or {}
+            if not isinstance(source_meta, dict):
+                source_meta = {}
+            subagent_meta = source_meta.get("subagent") or {}
+            if not isinstance(subagent_meta, dict):
+                subagent_meta = {}
+            thread_spawn = subagent_meta.get("thread_spawn") or {}
+            if not isinstance(thread_spawn, dict):
+                thread_spawn = {}
+            if isinstance(thread_spawn, dict):
+                agent_role = thread_spawn.get("agent_role") or agent_role
+                agent_depth = thread_spawn.get("agent_depth", agent_depth)
+            is_subagent = bool(thread_source == "subagent" or thread_spawn)
             continue
 
         if rtype == "turn_context":
@@ -462,6 +484,12 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
         "collaboration_mode": cur_collab,
         "account_type": SOURCE,
         "source": SOURCE,
+        "thread_source": thread_source,
+        "is_subagent": is_subagent,
+        "parent_thread_id": parent_thread_id,
+        "agent_nickname": agent_nickname,
+        "agent_role": agent_role,
+        "agent_depth": agent_depth,
         "project_path": project_path,
         "git_org": git_org,
         "git_project": git_project,

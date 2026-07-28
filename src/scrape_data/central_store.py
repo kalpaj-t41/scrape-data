@@ -244,7 +244,7 @@ class _BaseStore:
                 "week":                    meta.get("week"),
                 "date":                    meta.get("date"),
                 "pushed_at":               now,
-                "claude_dir":              meta.get("claude_dir"),
+                "claude_dir":              meta.get("claude_dir") or meta.get("codex_dir"),
                 "account_type":            meta.get("account_type"),
                 "project_path":            meta.get("project_path"),
                 "git_org":                 meta.get("git_org"),
@@ -707,7 +707,7 @@ class _SQLiteStore(_BaseStore):
                 (
                     d.get("session_id"), d.get("developer_key", ""),
                     d.get("week"), d.get("date"), d.get("pushed_at", now),
-                    d.get("claude_dir"), d.get("account_type"), d.get("project_path"),
+                    d.get("claude_dir") or d.get("codex_dir"), d.get("account_type"), d.get("project_path"),
                     d.get("git_org"), d.get("git_project"), d.get("team"), d.get("source"),
                     d.get("start_time"), d.get("start_dt"), d.get("duration_minutes"),
                     d.get("user_message_count", 0) or 0,
@@ -883,7 +883,7 @@ class _PostgresStore:
             sm_rows.append((
                 sid,
                 meta.get("developer_key", ""),
-                meta.get("claude_dir"),
+                meta.get("claude_dir") or meta.get("codex_dir"),
                 meta.get("account_type"),
                 meta.get("project_path"),
                 meta.get("start_time"),
