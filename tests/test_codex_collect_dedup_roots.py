@@ -65,6 +65,7 @@ def test_collect_ignores_broken_codex_roots(tmp_path: Path):
 
     metas = {meta["session_id"]: meta for meta in raw["session_metas"]}
     assert set(metas) == {"OVERLAP"}
+    assert metas["OVERLAP"]["claude_dir"] == str(home / ".codex")
     assert metas["OVERLAP"]["codex_dir"] == str(home / ".codex")
     assert len([turn for turn in raw["turn_events"] if turn["session_id"] == "OVERLAP"]) == 1
     assert "BROKEN_ONLY" not in {turn["session_id"] for turn in raw["turn_events"]}

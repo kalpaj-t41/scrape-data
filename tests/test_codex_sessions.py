@@ -20,6 +20,17 @@ def _write_codex_session(base: Path, rel_path: str, records: list[dict]) -> Path
     return path
 
 
+def test_codex_augment_developer_map_mirrors_codex_dirs_for_ingest_compat(tmp_path: Path):
+    home = tmp_path / "home"
+    (home / ".codex" / "sessions").mkdir(parents=True)
+
+    developer_map = codex_sessions.augment_developer_map([], home=home)
+
+    assert len(developer_map) == 1
+    assert developer_map[0]["codex_dirs"] == [str(home / ".codex")]
+    assert developer_map[0]["claude_dirs"] == [str(home / ".codex")]
+
+
 def test_codex_collect_uses_task_lifecycle_custom_tools_and_patch_signals(tmp_path: Path):
     home = tmp_path / "home"
     session_path = _write_codex_session(
@@ -122,6 +133,8 @@ def test_codex_collect_uses_task_lifecycle_custom_tools_and_patch_signals(tmp_pa
     segment = raw["busy_segments"][0]
 
     assert meta["project_path"] == "/tmp/project"
+    assert meta["claude_dir"] == str(home / ".codex")
+    assert meta["codex_dir"] == str(home / ".codex")
     assert meta["git_org"] == "openai"
     assert meta["git_project"] == "scrape-data"
     assert meta["team"] == "openai/scrape-data"
