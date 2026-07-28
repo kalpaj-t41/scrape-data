@@ -90,7 +90,6 @@ class _Acc:
         self.first_dt: datetime | None = None
         self.last_dt: datetime | None = None
         self.last_prompt_dt: datetime | None = None
-        self.first_prompt = ""
         self.cwd: str | None = None
         self.user_msgs = 0
         self.assistant_msgs = 0
@@ -158,8 +157,6 @@ class _Acc:
                 self.user_msgs += 1
                 if ts and (self.last_prompt_dt is None or ts > self.last_prompt_dt):
                     self.last_prompt_dt = ts
-                if not self.first_prompt:
-                    self.first_prompt = _extract_user_text(msg)[:500]
                 # idle "response time" = gap from last assistant reply to this human prompt
                 if ts and self._last_assistant_dt and ts > self._last_assistant_dt:
                     self.response_times.append((ts - self._last_assistant_dt).total_seconds())
@@ -221,7 +218,6 @@ class _Acc:
             "files_modified": len(self.files),
             "git_commits": self.git_commits,
             "git_pushes": self.git_pushes,
-            "first_prompt": self.first_prompt,
             "user_interruptions": 0,            # not reliably in JSONL — approximated (R7)
             "user_response_times": self.response_times,
             "tool_errors": self.tool_errors,
