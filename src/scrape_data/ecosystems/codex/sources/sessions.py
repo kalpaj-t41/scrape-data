@@ -263,7 +263,6 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                 "approval_policy": pending_user["approval_policy"],
                 "collaboration_mode": pending_user["collaboration_mode"],
                 "tool_uses": pending_user["tool_uses"],
-                "prompt_text": pending_user["prompt_text"],
                 "agent_colors_in_session": 0,
             }
         )
@@ -392,7 +391,6 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                     "approval_policy": cur_approval,
                     "collaboration_mode": cur_collab,
                     "tool_uses": [],
-                    "prompt_text": text,
                     "answered": False,
                     "seg_start": task_started_at.get(cur_turn_id) or ts,
                     "seg_last": ts,

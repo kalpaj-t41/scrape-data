@@ -109,9 +109,7 @@ CREATE TABLE IF NOT EXISTS session_metas (
     uses_mcp                INTEGER DEFAULT 0,
     uses_web_search         INTEGER DEFAULT 0,
     uses_web_fetch          INTEGER DEFAULT 0,
-    first_prompt            TEXT,
     last_prompt_ts          TEXT,
-    ai_title                TEXT,
     tool_counts             TEXT DEFAULT '{}',
     languages               TEXT DEFAULT '{}',
     user_response_times     TEXT DEFAULT '[]',
@@ -130,8 +128,7 @@ CREATE TABLE IF NOT EXISTS turn_events (
     permission_mode         TEXT,
     tool_uses               TEXT DEFAULT '[]',
     agent_colors_in_session INTEGER DEFAULT 0,
-    command                 TEXT,
-    prompt_text             TEXT
+    command                 TEXT
 );
 CREATE TABLE IF NOT EXISTS facets (
     session_id    TEXT PRIMARY KEY,
@@ -207,16 +204,16 @@ _SM_COLS = [
     "session_id", "developer_key", "claude_dir", "account_type", "project_path",
     "start_time", "week", "date", "duration_minutes", "user_message_count",
     "assistant_message_count", "lines_added", "lines_removed", "files_modified",
-    "git_commits", "git_pushes", "first_prompt", "user_interruptions", "tool_errors",
+    "git_commits", "git_pushes", "user_interruptions", "tool_errors",
     "uses_task_agent", "uses_mcp", "uses_web_search", "uses_web_fetch",
     "input_tokens", "output_tokens", "tool_counts", "languages", "user_response_times",
-    "last_prompt_ts", "ai_title", "agent_names",
+    "last_prompt_ts", "agent_names",
 ]
 
 _TE_COLS = [
     "session_id", "developer_key", "event_type", "user_ts", "assistant_ts",
     "agent_ms", "is_sidechain", "permission_mode", "tool_uses",
-    "agent_colors_in_session", "command", "prompt_text",
+    "agent_colors_in_session", "command",
 ]
 
 _F_COLS = [
@@ -272,9 +269,7 @@ class _BaseStore:
                 "uses_mcp":                int(bool(meta.get("uses_mcp", False))),
                 "uses_web_search":         int(bool(meta.get("uses_web_search", False))),
                 "uses_web_fetch":          int(bool(meta.get("uses_web_fetch", False))),
-                "first_prompt":            meta.get("first_prompt"),
                 "last_prompt_ts":          meta.get("last_prompt_ts"),
-                "ai_title":                meta.get("ai_title"),
                 "tool_counts":             _dumps(meta.get("tool_counts") or {}),
                 "languages":               _dumps(meta.get("languages") or {}),
                 "user_response_times":     _dumps(meta.get("user_response_times") or []),
@@ -296,13 +291,13 @@ class _BaseStore:
                 "INSERT INTO turn_events "
                 "(session_id, developer_key, pushed_at, event_type, user_ts, assistant_ts, "
                 "agent_ms, is_sidechain, permission_mode, tool_uses, agent_colors_in_session, "
-                "command, prompt_text) "
-                "VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
+                "command) "
+                "VALUES ({p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p},{p})",
                 (sid, t.get("developer_key", ""), now,
                  t.get("event_type", "turn"), t.get("user_ts"), t.get("assistant_ts"),
                  t.get("agent_ms"), 1 if t.get("is_sidechain") else 0,
                  t.get("permission_mode"), _dumps(t.get("tool_uses") or []),
-                 t.get("agent_colors_in_session", 0), t.get("command"), t.get("prompt_text")),
+                 t.get("agent_colors_in_session", 0), t.get("command")),
             )
             inserted["turn_events"] += 1
 
@@ -361,13 +356,11 @@ class _BaseStore:
                     (sid, dev_key, now, bt.get("enqueued_at"), bt.get("week")),
                 )
                 inserted["background_tasks"] += 1
-            # Back-populate ai_title and agent_names into session_metas
-            ai_title    = at.get("ai_title")
             agent_names = at.get("agent_names", [])
-            if ai_title or agent_names:
+            if agent_names:
                 self._execute(
-                    "UPDATE session_metas SET ai_title={p}, agent_names={p} WHERE session_id={p}",
-                    (ai_title, _dumps(agent_names), sid),
+                    "UPDATE session_metas SET agent_names={p} WHERE session_id={p}",
+                    (_dumps(agent_names), sid),
                 )
 
         # busy_segments — session-level replace (JSONL reparse is authoritative)
@@ -440,7 +433,7 @@ class _BaseStore:
             "input_tokens", "output_tokens", "lines_added", "lines_removed", "files_modified",
             "git_commits", "git_pushes", "tool_errors", "user_interruptions",
             "uses_task_agent", "uses_mcp", "uses_web_search", "uses_web_fetch",
-            "first_prompt", "last_prompt_ts", "ai_title", "tool_counts", "languages", "user_response_times",
+            "last_prompt_ts", "tool_counts", "languages", "user_response_times",
             "agent_names",
         )
         sel = ", ".join(_SM_FIELDS)
@@ -475,7 +468,7 @@ class _BaseStore:
             _TE_FIELDS = (
                 "session_id", "developer_key", "event_type", "user_ts", "assistant_ts",
                 "agent_ms", "is_sidechain", "permission_mode", "tool_uses",
-                "agent_colors_in_session", "command", "prompt_text",
+                "agent_colors_in_session", "command",
             )
             te_sel = ", ".join(_TE_FIELDS)
             for r in self._fetchall(
@@ -496,18 +489,17 @@ class _BaseStore:
         rows = self._fetchall("SELECT developer_key, data FROM plans")
         plans = {r[0]: json.loads(r[1]) for r in rows}
 
-        # Reconstruct agent_tasks: {session_id: {session_id, developer_key, ai_title, agent_names, tasks, background_tasks}}
+        # Reconstruct agent_tasks: {session_id: {session_id, developer_key, agent_names, tasks, background_tasks}}
         # agent_tasks/background_tasks not gated by in_scope — JSONL-only sessions still count.
         agent_tasks: dict[str, dict] = {}
 
-        # Seed ai_title and agent_names from session_metas columns
+        # Seed agent_names from session_metas columns
         for sm in session_metas:
             sid = sm["session_id"]
-            if sm.get("ai_title") or sm.get("agent_names"):
+            if sm.get("agent_names"):
                 agent_tasks[sid] = {
                     "session_id":       sid,
                     "developer_key":    sm.get("developer_key", ""),
-                    "ai_title":         sm.get("ai_title"),
                     "agent_names":      list(sm.get("agent_names") or []),
                     "tasks":            [],
                     "background_tasks": [],
@@ -521,7 +513,7 @@ class _BaseStore:
             if sid not in agent_tasks:
                 agent_tasks[sid] = {
                     "session_id": sid, "developer_key": r[1],
-                    "ai_title": None, "agent_names": [], "tasks": [], "background_tasks": [],
+                    "agent_names": [], "tasks": [], "background_tasks": [],
                 }
             task = {
                 "task_id":          r[2],
@@ -540,7 +532,7 @@ class _BaseStore:
             if sid not in agent_tasks:
                 agent_tasks[sid] = {
                     "session_id": sid, "developer_key": "",
-                    "ai_title": None, "agent_names": [], "tasks": [], "background_tasks": [],
+                    "agent_names": [], "tasks": [], "background_tasks": [],
                 }
             agent_tasks[sid]["background_tasks"].append({"enqueued_at": r[1], "week": r[2]})
 
@@ -710,8 +702,8 @@ class _SQLiteStore(_BaseStore):
                 "input_tokens, output_tokens, lines_added, lines_removed, files_modified, "
                 "git_commits, git_pushes, tool_errors, user_interruptions, "
                 "uses_task_agent, uses_mcp, uses_web_search, uses_web_fetch, "
-                "first_prompt, last_prompt_ts, ai_title, tool_counts, languages, user_response_times, agent_names) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "last_prompt_ts, tool_counts, languages, user_response_times, agent_names) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 (
                     d.get("session_id"), d.get("developer_key", ""),
                     d.get("week"), d.get("date"), d.get("pushed_at", now),
@@ -729,7 +721,7 @@ class _SQLiteStore(_BaseStore):
                     int(bool(d.get("uses_mcp", False))),
                     int(bool(d.get("uses_web_search", False))),
                     int(bool(d.get("uses_web_fetch", False))),
-                    d.get("first_prompt"), d.get("last_prompt_ts"), d.get("ai_title"),
+                    d.get("last_prompt_ts"),
                     _dumps(d.get("tool_counts") or {}),
                     _dumps(d.get("languages") or {}),
                     _dumps(d.get("user_response_times") or []),
@@ -746,8 +738,8 @@ class _SQLiteStore(_BaseStore):
                     "INSERT INTO turn_events "
                     "(session_id, developer_key, pushed_at, event_type, user_ts, assistant_ts, "
                     "agent_ms, is_sidechain, permission_mode, tool_uses, agent_colors_in_session, "
-                    "command, prompt_text) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "command) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
                     (
                         t.get("session_id", sid),
                         t.get("developer_key", dev_key),
@@ -758,7 +750,7 @@ class _SQLiteStore(_BaseStore):
                         t.get("permission_mode"),
                         _dumps(t.get("tool_uses") or []),
                         t.get("agent_colors_in_session", 0),
-                        t.get("command"), t.get("prompt_text"),
+                        t.get("command"),
                     ),
                 )
 
@@ -786,12 +778,11 @@ class _SQLiteStore(_BaseStore):
                     "VALUES (?,?,?,?,?)",
                     (sid, dev_key, pushed_at, bt.get("enqueued_at"), bt.get("week")),
                 )
-            ai_title    = at_data.get("ai_title")
             agent_names = at_data.get("agent_names", [])
-            if ai_title or agent_names:
+            if agent_names:
                 self._conn.execute(
-                    "UPDATE session_metas SET ai_title=?, agent_names=? WHERE session_id=?",
-                    (ai_title, _dumps(agent_names), sid),
+                    "UPDATE session_metas SET agent_names=? WHERE session_id=?",
+                    (_dumps(agent_names), sid),
                 )
 
         self._conn.commit()
@@ -906,7 +897,6 @@ class _PostgresStore:
                 meta.get("files_modified", 0),
                 meta.get("git_commits", 0),
                 meta.get("git_pushes", 0),
-                meta.get("first_prompt"),
                 meta.get("user_interruptions", 0),
                 meta.get("tool_errors", 0),
                 bool(meta.get("uses_task_agent", False)),
@@ -931,7 +921,7 @@ class _PostgresStore:
                     start_time, week, date, duration_minutes,
                     user_message_count, assistant_message_count,
                     lines_added, lines_removed, files_modified, git_commits, git_pushes,
-                    first_prompt, user_interruptions, tool_errors,
+                    user_interruptions, tool_errors,
                     uses_task_agent, uses_mcp, uses_web_search, uses_web_fetch,
                     input_tokens, output_tokens,
                     tool_counts, languages, user_response_times, source, last_prompt_ts, pushed_at
@@ -952,7 +942,6 @@ class _PostgresStore:
                     files_modified = EXCLUDED.files_modified,
                     git_commits = EXCLUDED.git_commits,
                     git_pushes = EXCLUDED.git_pushes,
-                    first_prompt = EXCLUDED.first_prompt,
                     user_interruptions = EXCLUDED.user_interruptions,
                     tool_errors = EXCLUDED.tool_errors,
                     uses_task_agent = EXCLUDED.uses_task_agent,
@@ -1020,7 +1009,6 @@ class _PostgresStore:
                     t.get("permission_mode"),
                     Json(t.get("tool_uses") or []),
                     t.get("agent_colors_in_session", 0),
-                    t.get("prompt_text") or None,
                     now,
                 ))
         if skill_rows:
@@ -1043,7 +1031,7 @@ class _PostgresStore:
                     session_id, developer_key, event_type,
                     user_ts, assistant_ts, agent_ms,
                     is_sidechain, permission_mode,
-                    tool_uses, agent_colors_in_session, prompt_text, pushed_at
+                    tool_uses, agent_colors_in_session, pushed_at
                 ) VALUES %s
                 """,
                 turn_rows,
@@ -1155,13 +1143,12 @@ class _PostgresStore:
             cur.execute("DELETE FROM scrape_data.agent_tasks WHERE session_id = ANY(%s)", (agent_task_sids,))
             cur.execute("DELETE FROM scrape_data.background_tasks WHERE session_id = ANY(%s)", (agent_task_sids,))
         at_rows = []
-        title_updates = []
+        agent_name_updates = []
         for session_id, at_data in raw.get("agent_tasks", {}).items():
-            ai_title    = at_data.get("ai_title")
             agent_names = at_data.get("agent_names") or []
             dev_key     = at_data.get("developer_key", "")
-            if ai_title or agent_names:
-                title_updates.append((ai_title, Json(agent_names), session_id))
+            if agent_names:
+                agent_name_updates.append((Json(agent_names), session_id))
             for task in at_data.get("tasks", []):
                 if not task.get("agent_name") and not task.get("task_id"):
                     continue   # skip ghost rows with no identity
@@ -1177,19 +1164,18 @@ class _PostgresStore:
                     now,
                 ))
 
-        # Bulk UPDATE ai_title/agent_names via temp table
-        if title_updates:
+        # Bulk UPDATE agent_names via temp table
+        if agent_name_updates:
             cur.execute("""
-                CREATE TEMP TABLE _tmp_titles (
-                    ai_title TEXT, agent_names JSONB, session_id TEXT
+                CREATE TEMP TABLE _tmp_agent_names (
+                    agent_names JSONB, session_id TEXT
                 ) ON COMMIT DROP
             """)
-            execute_values(cur, "INSERT INTO _tmp_titles VALUES %s", title_updates)
+            execute_values(cur, "INSERT INTO _tmp_agent_names VALUES %s", agent_name_updates)
             cur.execute("""
                 UPDATE scrape_data.session_metas sm
-                   SET ai_title    = COALESCE(sm.ai_title, t.ai_title),
-                       agent_names = t.agent_names
-                  FROM _tmp_titles t
+                   SET agent_names = t.agent_names
+                  FROM _tmp_agent_names t
                  WHERE sm.session_id = t.session_id
             """)
 

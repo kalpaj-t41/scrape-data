@@ -141,8 +141,8 @@ Pending payloads are retried on the next `scrape-data push` run before cursor st
 
 | Table | Rows | Key columns |
 |---|---|---|
-| `session_metas` | one per session | `start_time`, `duration_minutes`, `tool_counts`, `ai_title`, `agent_names`, `source` |
-| `turn_events` | one per turn | `user_ts`, `agent_ms`, `is_sidechain`, `permission_mode`, `prompt_text`, `tool_uses` |
+| `session_metas` | one per session | `start_time`, `duration_minutes`, `tool_counts`, `agent_names`, `source` |
+| `turn_events` | one per turn | `user_ts`, `agent_ms`, `is_sidechain`, `permission_mode`, `tool_uses` |
 | `facets` | one per session | `outcome`, `session_type`, `claude_helpfulness`, `goal_categories` |
 | `app_state` | one per developer | `total_startups`, `has_used_background_task` |
 | `plans` | one per developer | `total_plans`, `new_plans_since_last_run` |
