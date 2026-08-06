@@ -57,6 +57,7 @@ scrape-data migrate --database-url postgresql://user:pass@host:5432/db
 
 ```bash
 export SCRAPE_DATA_INGEST_URL=https://ingest.example.com
+export SCRAPE_DATA_INGEST_SHARED_SECRET=<shared-secret>
 scrape-data push --since 7d
 ```
 
