@@ -222,6 +222,7 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
     cur_collab: str | None = None
     cur_approval: str | None = None
     cur_turn_id: str | None = None
+    legacy_user_format = False
 
     pending_user: dict | None = None
     turn_events: list[dict] = []
@@ -301,6 +302,38 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
         seg_start = pending_user.get("seg_start") or user_dt
         emit_segment(seg_start, seg_end)
         pending_user = None
+
+    def start_user_turn(user_dt: datetime | None) -> None:
+        """Start a turn for either supported Codex user-message encoding.
+
+        Older Codex versions emit ``event_msg/user_message`` and newer versions
+        emit ``response_item/message(role=user)``.  Some files contain both
+        records for the same prompt, so matching timestamps are treated as a
+        mirrored duplicate rather than a second turn.
+        """
+        nonlocal pending_user, user_msgs, last_prompt_dt, last_final_dt
+        if pending_user is not None and pending_user.get("ts") == user_dt:
+            return
+        user_msgs += 1
+        if user_dt and (last_prompt_dt is None or user_dt > last_prompt_dt):
+            last_prompt_dt = user_dt
+        if pending_user is not None:
+            close_turn(pending_user.get("assistant_dt"))
+        if last_final_dt and user_dt and user_dt > last_final_dt:
+            gap = (user_dt - last_final_dt).total_seconds()
+            if 0 < gap < 86_400:
+                response_times.append(round(gap, 1))
+            last_final_dt = None
+        pending_user = {
+            "ts": user_dt,
+            "turn_id": cur_turn_id,
+            "approval_policy": cur_approval,
+            "collaboration_mode": cur_collab,
+            "tool_uses": [],
+            "answered": False,
+            "seg_start": turn_segment_start(cur_turn_id, user_dt),
+            "seg_last": user_dt,
+        }
 
     for raw_line in lines:
         line = raw_line.strip()
@@ -403,27 +436,8 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                 continue
 
             if etype == "user_message":
-                user_msgs += 1
-                text = (payload.get("message") or "").strip()
-                if ts and (last_prompt_dt is None or ts > last_prompt_dt):
-                    last_prompt_dt = ts
-                if pending_user is not None:
-                    close_turn(pending_user.get("assistant_dt"))
-                if last_final_dt and ts and ts > last_final_dt:
-                    gap = (ts - last_final_dt).total_seconds()
-                    if 0 < gap < 86_400:
-                        response_times.append(round(gap, 1))
-                    last_final_dt = None
-                pending_user = {
-                    "ts": ts,
-                    "turn_id": cur_turn_id,
-                    "approval_policy": cur_approval,
-                    "collaboration_mode": cur_collab,
-                    "tool_uses": [],
-                    "answered": False,
-                    "seg_start": turn_segment_start(cur_turn_id, ts),
-                    "seg_last": ts,
-                }
+                legacy_user_format = True
+                start_user_turn(ts)
                 continue
 
             if etype == "agent_message":
@@ -450,8 +464,18 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
         if rtype == "response_item":
             ptype = payload.get("type")
             if ptype == "message":
-                if payload.get("role") == "assistant":
+                role = payload.get("role")
+                if role == "user":
+                    start_user_turn(ts)
+                elif role == "assistant":
                     assistant_msgs += 1
+                    if (
+                        not legacy_user_format
+                        and pending_user is not None
+                        and not pending_user.get("answered")
+                    ):
+                        pending_user["answered"] = True
+                        pending_user["assistant_dt"] = ts
                 mark_activity(ts)
                 continue
 

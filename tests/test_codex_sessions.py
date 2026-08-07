@@ -446,6 +446,56 @@ def test_codex_collect_builds_single_turn_from_event_msg_when_response_items_mir
     assert turn["agent_ms"] == 2000.0
 
 
+def test_codex_collect_supports_response_item_user_messages(tmp_path: Path):
+    home = tmp_path / "home"
+    session_path = _write_codex_session(
+        home,
+        ".codex/sessions/2026/08/07/rollout-new-format.jsonl",
+        [
+            {
+                "timestamp": "2026-08-07T07:45:00Z",
+                "type": "session_meta",
+                "payload": {"id": "S_NEW_FORMAT", "timestamp": "2026-08-07T07:45:00Z"},
+            },
+            {
+                "timestamp": "2026-08-07T07:45:01Z",
+                "type": "turn_context",
+                "payload": {"turn_id": "T_NEW", "approval_policy": "on-request"},
+            },
+            {
+                "timestamp": "2026-08-07T07:45:02Z",
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": "hello"}],
+                },
+            },
+            {
+                "timestamp": "2026-08-07T07:45:03Z",
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "done"}],
+                },
+            },
+            {
+                "timestamp": "2026-08-07T07:45:04Z",
+                "type": "event_msg",
+                "payload": {"type": "task_complete", "turn_id": "T_NEW"},
+            },
+        ],
+    )
+
+    raw = codex_sessions.collect_one(session_path, developer_map=[], home=home)
+
+    assert raw["session_metas"][0]["last_prompt_ts"] == "2026-08-07T07:45:02+00:00"
+    assert len(raw["turn_events"]) == 1
+    assert raw["turn_events"][0]["user_ts"] == "2026-08-07T07:45:02+00:00"
+    assert raw["turn_events"][0]["assistant_ts"] == "2026-08-07T07:45:03+00:00"
+
+
 def test_codex_collect_captures_subagent_session_metadata(tmp_path: Path):
     home = tmp_path / "home"
     session_path = _write_codex_session(
