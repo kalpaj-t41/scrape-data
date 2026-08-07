@@ -225,6 +225,34 @@ def run_validation(*, since: datetime | None, from_store: str | None) -> int:
     )
     check("Segments well-formed (end > start)", bad_segs, 0)
 
+    suspicious_segments = []
+    for segment in raw_seg:
+        start = _parse_iso(segment.get("start_ts"))
+        end = _parse_iso(segment.get("end_ts"))
+        if not start or not end or end <= start:
+            continue
+        duration_seconds = (end - start).total_seconds()
+        if duration_seconds > 4 * 3_600 or start.date() != end.date():
+            suspicious_segments.append(
+                (
+                    segment.get("session_id"),
+                    round(duration_seconds / 3600, 2),
+                    start.isoformat(),
+                    end.isoformat(),
+                )
+            )
+    if suspicious_segments:
+        sample = ", ".join(
+            f"{sid or 'unknown'} ({hours}h {start}->{end})"
+            for sid, hours, start, end in suspicious_segments[:5]
+        )
+        warn(
+            "Suspicious busy segments",
+            f"{len(suspicious_segments)} segments exceed 4h or cross a day boundary — sample: {sample}",
+        )
+    else:
+        check("Suspicious busy segments", 0, 0)
+
     logger.info("\n── Layer 3: Internal consistency ────────────────────────────────────")
     turns_only = [event for event in raw_te if "user_ts" in event]
     turns_with_ms = sum(1 for event in turns_only if event.get("agent_ms") is not None)

@@ -16,6 +16,7 @@ from scrape_data.collectors import machine_identity
 logger = logging.getLogger(__name__)
 
 SOURCE = "codex"
+_MAX_GAP_S = 600.0  # 10 min — split a segment here (user walked away mid-turn).
 _GIT_COMMIT_RE = re.compile(r"\bgit\s+commit\b")
 _GIT_PUSH_RE = re.compile(r"\bgit\s+push\b")
 _EXIT_CODE_RE = re.compile(r"exited with code\s+(\d+)")
@@ -231,20 +232,44 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
     last_final_dt: datetime | None = None
     all_ts: list[datetime] = []
 
+    def emit_segment(start: datetime | None, end: datetime | None) -> None:
+        if not start or not end or end <= start:
+            return
+        busy_segments.append(
+            {
+                "session_id": session_id,
+                "developer_key": developer_key,
+                "start_ts": start.isoformat(),
+                "end_ts": end.isoformat(),
+                "is_sidechain": is_subagent,
+            }
+        )
+
     def mark_activity(dt: datetime | None) -> None:
         if pending_user is None or dt is None:
             return
+        seg_start = pending_user.get("seg_start")
         last = pending_user.get("seg_last")
+        if (
+            seg_start is not None
+            and last is not None
+            and dt > last
+            and (dt - last).total_seconds() > _MAX_GAP_S
+        ):
+            emit_segment(seg_start, last)
+            pending_user["seg_start"] = dt
+            pending_user["seg_last"] = dt
+            return
         if last is None or dt > last:
             pending_user["seg_last"] = dt
 
-    def close_turn(assistant_dt: datetime | None) -> None:
+    def close_turn(assistant_dt: datetime | None, *, complete_dt: datetime | None = None) -> None:
         nonlocal pending_user
         if pending_user is None:
             return
         user_dt = pending_user["ts"]
         turn_id = pending_user.get("turn_id")
-        complete_dt = task_completed_at.get(turn_id) if turn_id else None
+        resolved_complete_dt = complete_dt or (task_completed_at.get(turn_id) if turn_id else None)
         agent_ms = None
         if user_dt and assistant_dt:
             diff = (assistant_dt - user_dt).total_seconds() * 1000
@@ -267,18 +292,9 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
             }
         )
         seg_start = task_started_at.get(turn_id) if turn_id else None
-        seg_end = complete_dt or pending_user.get("seg_last") or assistant_dt
+        seg_end = resolved_complete_dt or pending_user.get("seg_last") or assistant_dt
         seg_start = seg_start or pending_user.get("seg_start") or user_dt
-        if seg_start and seg_end and seg_end > seg_start:
-            busy_segments.append(
-                {
-                    "session_id": session_id,
-                    "developer_key": developer_key,
-                    "start_ts": seg_start.isoformat(),
-                    "end_ts": seg_end.isoformat(),
-                    "is_sidechain": is_subagent,
-                }
-            )
+        emit_segment(seg_start, seg_end)
         pending_user = None
 
     for raw_line in lines:
@@ -345,6 +361,7 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                 )
                 if tid and turn_start:
                     task_started_at[tid] = turn_start
+                    cur_turn_id = tid
                 continue
 
             if etype == "task_complete":
@@ -358,6 +375,13 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                 if tid and turn_end:
                     task_completed_at[tid] = turn_end
                 mark_activity(turn_end or ts)
+                pending_tid = pending_user.get("turn_id") if pending_user is not None else None
+                if pending_user is not None and (
+                    (tid and pending_tid == tid)
+                    or (tid and pending_tid is None and tid in task_started_at)
+                    or (tid is None and pending_tid is None)
+                ):
+                    close_turn(pending_user.get("assistant_dt"), complete_dt=turn_end)
                 continue
 
             if etype == "turn_aborted":

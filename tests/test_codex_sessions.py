@@ -162,6 +162,106 @@ def test_codex_collect_uses_task_lifecycle_custom_tools_and_patch_signals(tmp_pa
     assert segment["end_ts"] == "2026-07-03T06:00:10+00:00"
 
 
+def test_codex_collect_splits_long_idle_gap_into_multiple_busy_segments(tmp_path: Path):
+    home = tmp_path / "home"
+    session_path = _write_codex_session(
+        home,
+        ".codex/sessions/2026/07/03/rollout-gap.jsonl",
+        [
+            {
+                "timestamp": "2026-07-03T07:00:00Z",
+                "type": "session_meta",
+                "payload": {"id": "S_GAP", "timestamp": "2026-07-03T07:00:00Z", "cwd": "/tmp/project"},
+            },
+            {
+                "timestamp": "2026-07-03T07:00:01Z",
+                "type": "turn_context",
+                "payload": {
+                    "turn_id": "T_GAP",
+                    "approval_policy": "never",
+                    "collaboration_mode": {"mode": "default"},
+                },
+            },
+            {
+                "timestamp": "2026-07-03T07:00:02Z",
+                "type": "event_msg",
+                "payload": {"type": "user_message", "message": "start"},
+            },
+            {
+                "timestamp": "2026-07-03T07:00:05Z",
+                "type": "event_msg",
+                "payload": {"type": "agent_message", "message": "first", "phase": "final_answer"},
+            },
+            {
+                "timestamp": "2026-07-03T07:12:30Z",
+                "type": "response_item",
+                "payload": {"type": "custom_tool_call", "name": "exec_command", "input": {"cmd": "pwd"}},
+            },
+            {
+                "timestamp": "2026-07-03T07:12:35Z",
+                "type": "event_msg",
+                "payload": {"type": "agent_message", "message": "second", "phase": "final_answer"},
+            },
+        ],
+    )
+
+    raw = codex_sessions.collect_one(session_path, developer_map=[], home=home)
+
+    assert len(raw["turn_events"]) == 1
+    assert len(raw["busy_segments"]) == 2
+    assert raw["busy_segments"][0]["start_ts"] == "2026-07-03T07:00:02+00:00"
+    assert raw["busy_segments"][0]["end_ts"] == "2026-07-03T07:00:05+00:00"
+    assert raw["busy_segments"][1]["start_ts"] == "2026-07-03T07:12:30+00:00"
+    assert raw["busy_segments"][1]["end_ts"] == "2026-07-03T07:12:35+00:00"
+
+
+def test_codex_collect_closes_busy_segment_at_task_complete(tmp_path: Path):
+    home = tmp_path / "home"
+    session_path = _write_codex_session(
+        home,
+        ".codex/sessions/2026/07/03/rollout-close-on-complete.jsonl",
+        [
+            {
+                "timestamp": "2026-07-03T07:30:00Z",
+                "type": "session_meta",
+                "payload": {"id": "S_CLOSE", "timestamp": "2026-07-03T07:30:00Z", "cwd": "/tmp/project"},
+            },
+            {
+                "timestamp": "2026-07-03T07:30:01Z",
+                "type": "event_msg",
+                "payload": {"type": "task_started", "turn_id": "T_CLOSE", "started_at": 1783063801},
+            },
+            {
+                "timestamp": "2026-07-03T07:30:02Z",
+                "type": "event_msg",
+                "payload": {"type": "user_message", "message": "hello"},
+            },
+            {
+                "timestamp": "2026-07-03T07:30:05Z",
+                "type": "event_msg",
+                "payload": {"type": "agent_message", "message": "done", "phase": "final_answer"},
+            },
+            {
+                "timestamp": "2026-07-03T07:30:06Z",
+                "type": "event_msg",
+                "payload": {"type": "task_complete", "turn_id": "T_CLOSE", "completed_at": 1783063806},
+            },
+            {
+                "timestamp": "2026-07-03T07:45:00Z",
+                "type": "response_item",
+                "payload": {"type": "custom_tool_call", "name": "exec_command", "input": {"cmd": "pwd"}},
+            },
+        ],
+    )
+
+    raw = codex_sessions.collect_one(session_path, developer_map=[], home=home)
+
+    assert len(raw["turn_events"]) == 1
+    assert len(raw["busy_segments"]) == 1
+    assert raw["busy_segments"][0]["start_ts"] == "2026-07-03T07:30:01+00:00"
+    assert raw["busy_segments"][0]["end_ts"] == "2026-07-03T07:30:06+00:00"
+
+
 def test_codex_collect_falls_back_without_task_lifecycle(tmp_path: Path):
     home = tmp_path / "home"
     session_path = _write_codex_session(
