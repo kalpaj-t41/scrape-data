@@ -263,6 +263,12 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
         if last is None or dt > last:
             pending_user["seg_last"] = dt
 
+    def turn_segment_start(turn_id: str | None, user_dt: datetime | None) -> datetime | None:
+        task_start = task_started_at.get(turn_id) if turn_id else None
+        if task_start and user_dt and 0 <= (user_dt - task_start).total_seconds() <= _MAX_GAP_S:
+            return task_start
+        return user_dt
+
     def close_turn(assistant_dt: datetime | None, *, complete_dt: datetime | None = None) -> None:
         nonlocal pending_user
         if pending_user is None:
@@ -291,9 +297,8 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                 "agent_colors_in_session": 0,
             }
         )
-        seg_start = task_started_at.get(turn_id) if turn_id else None
         seg_end = resolved_complete_dt or pending_user.get("seg_last") or assistant_dt
-        seg_start = seg_start or pending_user.get("seg_start") or user_dt
+        seg_start = pending_user.get("seg_start") or user_dt
         emit_segment(seg_start, seg_end)
         pending_user = None
 
@@ -416,7 +421,7 @@ def parse_session(path: Path, developer_key: str, codex_dir: str) -> dict | None
                     "collaboration_mode": cur_collab,
                     "tool_uses": [],
                     "answered": False,
-                    "seg_start": task_started_at.get(cur_turn_id) or ts,
+                    "seg_start": turn_segment_start(cur_turn_id, ts),
                     "seg_last": ts,
                 }
                 continue

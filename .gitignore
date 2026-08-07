@@ -55,3 +55,8 @@ docs/codex-session-jsonl-data.md
 docs/db-storage-claude-codex-mapping.md
 docs/disposable-install-failure-matrix.md
 uv.lock
+test/srmap-university-report.md
+test/vitap-amaravati-report.md
+test/db/test_prod
+test/
+commands.txt
