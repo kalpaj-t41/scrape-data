@@ -17,6 +17,8 @@ class IngestionResponse:
     request_id: str
     inserted: dict[str, int]
     cursor_safe: bool
+    chunk_complete: bool = True
+    batch_complete: bool = True
 
 
 class IngestionApiClient:
@@ -51,6 +53,8 @@ class IngestionApiClient:
             request_id=str(payload.get("request_id") or envelope.request_id),
             inserted={str(k): int(v) for k, v in inserted.items()},
             cursor_safe=cursor_safe,
+            chunk_complete=bool(payload.get("chunk_complete", True)),
+            batch_complete=bool(payload.get("batch_complete", True)),
         )
 
 
