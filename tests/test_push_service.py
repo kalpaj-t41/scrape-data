@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 
 from scrape_data.collectors.models.ingestion import CollectedPayload, CursorState
 from scrape_data.collectors.services.push import PushService
@@ -57,7 +58,7 @@ class _FakePipeline:
     ecosystem = "claude"
 
     def cursor_path(self):
-        return None
+        return Path("/tmp/push-service-test-cursor.json")
 
     def has_data(self) -> bool:
         return True

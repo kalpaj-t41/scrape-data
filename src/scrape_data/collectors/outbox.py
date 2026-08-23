@@ -20,6 +20,10 @@ class OutboxEnvelope:
     path: Path
     body: dict
     created_at: str
+    batch_id: str | None = None
+    chunk_index: int | None = None
+    chunk_count: int | None = None
+    batch_session_ids: list[str] | None = None
 
 
 class OutboxStore:
@@ -27,13 +31,16 @@ class OutboxStore:
         self.root = root or _outbox_root()
         self.pending_dir = self.root / "pending"
         self.sent_dir = self.root / "sent"
+        self.failed_dir = self.root / "failed"
         self.pending_dir.mkdir(parents=True, exist_ok=True)
         self.sent_dir.mkdir(parents=True, exist_ok=True)
+        self.failed_dir.mkdir(parents=True, exist_ok=True)
         os.chmod(self.root, 0o700)
         os.chmod(self.pending_dir, 0o700)
         os.chmod(self.sent_dir, 0o700)
+        os.chmod(self.failed_dir, 0o700)
 
-    def build_envelope(self, *, developers: list[dict], payload: dict, force: bool) -> OutboxEnvelope:
+    def build_envelope(self, *, developers: list[dict], payload: dict, force: bool, batch_id: str | None = None, chunk_index: int | None = None, chunk_count: int | None = None, batch_session_ids: list[str] | None = None) -> OutboxEnvelope:
         created_at = _utcnow().isoformat()
         request_id = str(uuid4())
         machine_identity = get_machine_identity(allow_create=True) or {}
@@ -45,6 +52,14 @@ class OutboxStore:
             "developers": developers,
             "payload": payload,
         }
+        if batch_id is not None:
+            body.update({
+                "batch_id": batch_id,
+                "chunk_id": request_id,
+                "chunk_index": chunk_index,
+                "chunk_count": chunk_count,
+                "batch_session_ids": batch_session_ids or [],
+            })
         idempotency_key = uuid4().hex
         filename = f"{created_at.replace(':', '').replace('-', '')}-{request_id}.json"
         return OutboxEnvelope(
@@ -53,6 +68,10 @@ class OutboxStore:
             path=self.pending_dir / filename,
             body=body,
             created_at=created_at,
+            batch_id=batch_id,
+            chunk_index=chunk_index,
+            chunk_count=chunk_count,
+            batch_session_ids=batch_session_ids,
         )
 
     def save_pending(self, envelope: OutboxEnvelope) -> None:
@@ -78,12 +97,22 @@ class OutboxStore:
                     created_at=data["created_at"],
                     path=path,
                     body=data["body"],
+                    batch_id=data["body"].get("batch_id"),
+                    chunk_index=data["body"].get("chunk_index"),
+                    chunk_count=data["body"].get("chunk_count"),
+                    batch_session_ids=data["body"].get("batch_session_ids"),
                 )
             )
         return envelopes
 
     def mark_sent(self, envelope: OutboxEnvelope) -> None:
         destination = self.sent_dir / envelope.path.name
+        envelope.path.replace(destination)
+        os.chmod(destination, 0o600)
+        envelope.path = destination
+
+    def quarantine(self, envelope: OutboxEnvelope) -> None:
+        destination = self.failed_dir / envelope.path.name
         envelope.path.replace(destination)
         os.chmod(destination, 0o600)
         envelope.path = destination

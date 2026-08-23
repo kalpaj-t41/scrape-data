@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import logging
+import json
+import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
+from uuid import uuid4
 
 from scrape_data.collectors import CollectorAdapter, CollectorRegistry, CursorStateStore
 from scrape_data.collectors.models import CollectedPayload, DeveloperIdentity
@@ -77,22 +81,46 @@ class PushService:
                 "reason": "min_prompt_gap",
             }
 
-        current_envelope = self.outbox_store.build_envelope(
-            developers=legacy_developers,
-            payload=raw,
-            force=force,
-        )
-        self.outbox_store.save_pending(current_envelope)
+        chunk_limit = int(os.environ.get("SCRAPE_DATA_CHUNK_BYTES", str(3 * 1024 * 1024)))
+        chunks = payload.chunk_by_size(max_bytes=chunk_limit)
+        batch_id = str(uuid4()) if len(chunks) > 1 else None
+        session_ids = sorted(payload.session_ids())
+        current_envelopes = []
+        for index, chunk in enumerate(chunks):
+            envelope = self.outbox_store.build_envelope(
+                developers=legacy_developers,
+                payload=chunk,
+                force=force,
+                batch_id=batch_id,
+                chunk_index=index if batch_id else None,
+                chunk_count=len(chunks) if batch_id else None,
+                batch_session_ids=session_ids if batch_id else None,
+            )
+            self.outbox_store.save_pending(envelope)
+            current_envelopes.append(envelope)
+        current_request_ids = {envelope.request_id for envelope in current_envelopes}
+        acknowledged_current: set[str] = set()
         inserted: dict[str, int] | None = None
-        for envelope in self.outbox_store.pending():
-            response = self.ingestion_client.send(envelope)
-            if not response.cursor_safe:
-                raise RuntimeError("ingestion API did not confirm cursor safety")
-            self.outbox_store.mark_sent(envelope)
-            if envelope.request_id == current_envelope.request_id:
-                inserted = response.inserted
+        pending = self._rechunk_legacy_pending(self.outbox_store.pending(), chunk_limit=chunk_limit)
+        parallel = int(os.environ.get("SCRAPE_DATA_INGEST_CONCURRENCY", "3"))
+        parallel = max(1, min(parallel, 8))
+        groups: dict[str, list] = {}
+        for envelope in pending:
+            groups.setdefault(envelope.batch_id or envelope.request_id, []).append(envelope)
+        for group in groups.values():
+            with ThreadPoolExecutor(max_workers=parallel) as pool:
+                futures = {pool.submit(self.ingestion_client.send, envelope): envelope for envelope in group}
+                for future in as_completed(futures):
+                    envelope = futures[future]
+                    response = future.result()
+                    if not getattr(response, "chunk_complete", True):
+                        raise RuntimeError("ingestion API did not confirm chunk completion")
+                    self.outbox_store.mark_sent(envelope)
+                    if envelope.request_id in current_request_ids:
+                        acknowledged_current.add(envelope.request_id)
+                        inserted = _merge_inserted(inserted, response.inserted)
 
-        if inserted is None:
+        if inserted is None or acknowledged_current != current_request_ids:
             raise RuntimeError("current payload was not confirmed by the ingestion API")
 
         for selection in selections:
@@ -108,3 +136,47 @@ class PushService:
             logger.info("         %s %6s rows", f"{key:<20}", value)
 
         return inserted
+
+    def _rechunk_legacy_pending(self, pending, *, chunk_limit: int):
+        result = []
+        for envelope in pending:
+            if envelope.body.get("batch_id"):
+                result.append(envelope)
+                continue
+            payload = envelope.body.get("payload") or {}
+            candidate = CollectedPayload(
+                session_metas=list(payload.get("session_metas") or []),
+                turn_events=list(payload.get("turn_events") or []),
+                busy_segments=list(payload.get("busy_segments") or []),
+                facets=dict(payload.get("facets") or {}),
+                app_state=dict(payload.get("app_state") or {}),
+                plans=dict(payload.get("plans") or {}),
+                agent_tasks=dict(payload.get("agent_tasks") or {}),
+            )
+            if len(json.dumps(envelope.body, sort_keys=True, separators=(",", ":")).encode("utf-8")) <= chunk_limit:
+                result.append(envelope)
+                continue
+            chunks = candidate.chunk_by_size(max_bytes=chunk_limit)
+            batch_id = str(uuid4())
+            session_ids = sorted(candidate.session_ids())
+            for index, chunk in enumerate(chunks):
+                replacement = self.outbox_store.build_envelope(
+                    developers=list(envelope.body.get("developers") or []),
+                    payload=chunk,
+                    force=bool(envelope.body.get("force", False)),
+                    batch_id=batch_id,
+                    chunk_index=index,
+                    chunk_count=len(chunks),
+                    batch_session_ids=session_ids,
+                )
+                self.outbox_store.save_pending(replacement)
+                result.append(replacement)
+            self.outbox_store.quarantine(envelope)
+        return result
+
+
+def _merge_inserted(current: dict[str, int] | None, addition: dict[str, int]) -> dict[str, int]:
+    result = dict(current or {})
+    for key, value in addition.items():
+        result[key] = result.get(key, 0) + value
+    return result
