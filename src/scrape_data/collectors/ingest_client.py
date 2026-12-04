@@ -5,11 +5,12 @@ import os
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
-from datetime import date, datetime
 
 from scrape_data.collectors.outbox import OutboxEnvelope
+from scrape_data.collectors.signing import build_signature, serialize_payload
 
 _ALLOW_INSECURE_HTTP_ENV = "SCRAPE_DATA_ALLOW_INSECURE_HTTP"
+_INGEST_SHARED_SECRET_ENV = "SCRAPE_DATA_INGEST_SHARED_SECRET"
 
 
 @dataclass(slots=True)
@@ -27,14 +28,16 @@ class IngestionApiClient:
         self.timeout_seconds = timeout_seconds
 
     def send(self, envelope: OutboxEnvelope) -> IngestionResponse:
+        body = serialize_payload(envelope.body)
         request = urllib.request.Request(
             self.base_url + "/v1/ingestion/payloads",
-            data=json.dumps(envelope.body, sort_keys=True, separators=(",", ":"), default=_json_default).encode("utf-8"),
+            data=body,
             method="POST",
             headers={
                 "Content-Type": "application/json",
                 "X-Request-Id": envelope.request_id,
                 "X-Idempotency-Key": envelope.idempotency_key,
+                "X-Signature": build_signature(secret=_ingest_shared_secret(), payload=body),
             },
         )
         try:
@@ -72,7 +75,8 @@ def _normalize_ingest_url(base_url: str) -> str:
     )
 
 
-def _json_default(value):
-    if isinstance(value, (datetime, date)):
-        return value.isoformat()
-    raise TypeError(f"Object of type {value.__class__.__name__} is not JSON serializable")
+def _ingest_shared_secret() -> str:
+    secret = os.environ.get(_INGEST_SHARED_SECRET_ENV, "").strip()
+    if secret:
+        return secret
+    raise RuntimeError(f"set {_INGEST_SHARED_SECRET_ENV} before running scrape-data push")
